@@ -4653,6 +4653,7 @@ function renderPlay(){
         <button class="btn-primary" onclick="openJoin()">Spiel beitreten</button>
       </div>
       <button class="btn-ghost" onclick="openLoadGame()">Spiel laden</button>
+      <button class="btn-ghost" onclick="ptOpenSetup()">🎉 Party-Modus (Host spielt nicht mit)</button>
       <div class="menu-split"><button class="btn-primary main" onclick="startDaily()">📅 Tagesaufgabe${dailyBadge()}</button><button class="btn-ghost side" onclick="dailyCopyToday()" aria-label="Heutiges Ergebnis kopieren" title="Heutiges Ergebnis kopieren">📋</button></div>
       <div class="menu-row"><button class="btn-ghost" onclick="startLearn()">🎓 Lernrunde${learnBadge()}</button><button class="btn-ghost" onclick="openRadar()">🎯 Schwächen-Radar</button></div>
       <div class="menu-row"><button class="btn-ghost" onclick="openBoss()">👹 Wochen-Gegner${bossBadge()}</button><button class="btn-ghost" onclick="openDisco()">💿 Diskografie</button></div>
@@ -11221,6 +11222,7 @@ function freshMenuState(settings){
   };
 }
 function netShutdown(){
+  try{ ptReset(); }catch(e){}
   try{ vcLeave(true); }catch(e){}
   if(NET.role === "host") netBroadcast({ t: "closed" });
   else if(NET.role === "guest") netSendHost({ t: "bye" });
@@ -11325,6 +11327,7 @@ async function netHostHandle(entry, d){
   switch(d.t){
     case "ping": netSend(entry.conn, { t: "pong" }); break;
     case "act": netHostAct(entry, d); break;
+    case "pact": ptHostAct(entry, d); break;
     case "guess": netHostGuess(entry, d); break;
     case "ready": netHostReady(entry, d); break;
     case "team": netHostTeam(entry, d); break;
@@ -11360,7 +11363,7 @@ async function netHostAuth(entry, d){
     const macS = await netMac(NET.macKey, ["host", d.ng, entry.nh, fp.local, fp.remote, "-1"]);
     netSend(entry.conn, { t: "welcome", seat: -1, mac: macS, started: NET.started, spec: true });
     netSeatsChanged();
-    if(NET.started) netBroadcastState(true, skey);
+    if(NET.started){ if(NET.party) ptSendTo(skey); else netBroadcastState(true, skey); }
     return;
   }
   if(NET.specs.some(x => netSameName(x, name))) return netDeny(entry, "name");
@@ -11388,7 +11391,7 @@ async function netHostAuth(entry, d){
   const mac = await netMac(NET.macKey, ["host", d.ng, entry.nh, fp.local, fp.remote, String(seat)]);
   netSend(entry.conn, { t: "welcome", seat, mac, started: NET.started });
   netSeatsChanged();
-  if(NET.started) netBroadcastState(true, key);
+  if(NET.started){ if(NET.party) ptSendTo(key); else netBroadcastState(true, key); }
 }
 function netHostOnClose(entry){
   NET.pending.delete(entry);
@@ -11407,6 +11410,7 @@ function netHostOnClose(entry){
   netSeatsChanged();
 }
 function netSeatsChanged(){
+  if(NET.started && NET.party){ ptSeatsChanged(); return; }
   if(NET.started && state.online){ state.net.seats = NET.seats; render(); return; }
   if(NET.status === "open") NET.error = "";
   netBroadcastLobby();
@@ -11414,7 +11418,7 @@ function netSeatsChanged(){
 }
 function netLobbyInfo(){
   const s = NET.resume ? state.settings : (NET.config && NET.config.settings) || {};
-  return { room: NET.roomLabel, mode: s.mode, difficulty: s.difficulty, target: s.target, turnLimit: s.turnLimit || 0, tokens: !!s.tokens, resume: NET.resume, specs: (NET.specs || []).slice(0, 20), teams: NET.resume ? 0 : (s.teams || 0), handicap: !NET.resume && !!s.handicap, ordered: netOrderValid(), start: netOrderValid() ? NET.orderStart : 0 };
+  return { party: !!s.party, room: NET.roomLabel, mode: s.mode, difficulty: s.difficulty, target: s.target, turnLimit: s.turnLimit || 0, tokens: !!s.tokens, resume: NET.resume, specs: (NET.specs || []).slice(0, 20), teams: NET.resume ? 0 : (s.teams || 0), handicap: !NET.resume && !!s.handicap, ordered: netOrderValid(), start: netOrderValid() ? NET.orderStart : 0 };
 }
 function netBroadcastLobby(){
   if(NET.role !== "host" || NET.started) return;
@@ -11460,6 +11464,7 @@ function netKick(i){
 }
 async function netHostStartGame(){
   if(NET.role !== "host") return;
+  if(!NET.resume && NET.config && NET.config.settings && NET.config.settings.party) return ptStart();
   if(NET.resume){
     NET.started = true; NET.lastSig = "";
     state.online = true; state.net.seats = NET.seats; state.turnDeadline = null; state.chDeadline = null; state.screen = "game";
@@ -11506,6 +11511,243 @@ function netPeriodic(){
   }
 }
 
+
+/* ---------- QR-Code (für den Party-Modus) ---------- */
+function qrMake(text){
+  const bytes=Array.from(new TextEncoder().encode(text));
+  const ECC=[0,7,10,15,20,26,18,20,24,30,18], BLK=[0,1,1,1,1,1,2,2,2,2,4];
+  const raw=v=>{ let r=(16*v+128)*v+64; if(v>=2){ const a=Math.floor(v/7)+2; r-=(25*a-10)*a-55; if(v>=7) r-=36; } return r>>3; };
+  let ver=1; for(;ver<=10;ver++){ if(4+(ver<10?8:16)+8*bytes.length<=(raw(ver)-ECC[ver]*BLK[ver])*8) break; }
+  if(ver>10) return null;
+  const cap=raw(ver)-ECC[ver]*BLK[ver], bits=[], put=(v,n)=>{ for(let i=n-1;i>=0;i--) bits.push((v>>>i)&1); };
+  put(4,4); put(bytes.length,ver<10?8:16); bytes.forEach(b=>put(b,8));
+  put(0,Math.min(4,cap*8-bits.length)); while(bits.length%8) bits.push(0);
+  const data=[]; for(let i=0;i<bits.length;i+=8) data.push(parseInt(bits.slice(i,i+8).join(""),2));
+  for(let p=0xEC;data.length<cap;p^=0xFD) data.push(p);
+  const mul=(x,y)=>{ let z=0; for(let i=7;i>=0;i--){ z=(z<<1)^((z>>>7)*0x11D); z^=((y>>>i)&1)*x; } return z; };
+  const E=ECC[ver], NB=BLK[ver], div=Array(E).fill(0); div[E-1]=1; let root=1;
+  for(let i=0;i<E;i++){ for(let j=0;j<E;j++){ div[j]=mul(div[j],root); if(j+1<E) div[j]^=div[j+1]; } root=mul(root,2); }
+  const rs=d=>{ const r=Array(E).fill(0); d.forEach(b=>{ const f=b^r.shift(); r.push(0); div.forEach((c,i)=>{ r[i]^=mul(c,f); }); }); return r; };
+  const rc=raw(ver), nShort=NB-rc%NB, shortLen=Math.floor(rc/NB), blocks=[];
+  for(let i=0,k=0;i<NB;i++){ const len=shortLen-E+(i<nShort?0:1), d=data.slice(k,k+len); k+=len; const e=rs(d); if(i<nShort) d.push(0); blocks.push(d.concat(e)); }
+  const cw=[]; for(let i=0;i<blocks[0].length;i++) blocks.forEach((b,j)=>{ if(i!==shortLen-E||j>=nShort) cw.push(b[i]); });
+  const n=ver*4+17, M=Array.from({length:n},()=>Array(n).fill(0)), F=Array.from({length:n},()=>Array(n).fill(false));
+  const set=(x,y,d)=>{ if(x>=0&&y>=0&&x<n&&y<n){ M[y][x]=d?1:0; F[y][x]=true; } };
+  for(let i=0;i<n;i++){ set(6,i,i%2===0); set(i,6,i%2===0); }
+  [[3,3],[n-4,3],[3,n-4]].forEach(([cx,cy])=>{ for(let dy=-4;dy<=4;dy++) for(let dx=-4;dx<=4;dx++){ const d=Math.max(Math.abs(dx),Math.abs(dy)); set(cx+dx,cy+dy,d!==2&&d!==4); } });
+  if(ver>1){ const na=Math.floor(ver/7)+2, step=Math.ceil((ver*4+4)/(na*2-2))*2, pos=[6]; for(let p=ver*4+10;pos.length<na;p-=step) pos.splice(1,0,p);
+    pos.forEach((cy,a)=>pos.forEach((cx,b)=>{ if((a===0&&b===0)||(a===0&&b===na-1)||(a===na-1&&b===0)) return; for(let dy=-2;dy<=2;dy++) for(let dx=-2;dx<=2;dx++) set(cx+dx,cy+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1); })); }
+  const fmt=mask=>{ const d=8|mask; let r=d; for(let i=0;i<10;i++) r=(r<<1)^((r>>>9)*0x537); const b=((d<<10)|r)^0x5412, g=i=>((b>>>i)&1)!==0;
+    for(let i=0;i<=5;i++) set(8,i,g(i)); set(8,7,g(6)); set(8,8,g(7)); set(7,8,g(8)); for(let i=9;i<15;i++) set(14-i,8,g(i));
+    for(let i=0;i<8;i++) set(n-1-i,8,g(i)); for(let i=8;i<15;i++) set(8,n-15+i,g(i)); set(8,n-8,true); };
+  fmt(0);
+  if(ver>=7){ let r=ver; for(let i=0;i<12;i++) r=(r<<1)^((r>>>11)*0x1F25); const b=(ver<<12)|r; for(let i=0;i<18;i++){ const c=((b>>>i)&1)!==0, a=n-11+i%3, k=Math.floor(i/3); set(a,k,c); set(k,a,c); } }
+  let bi=0; for(let right=n-1;right>=1;right-=2){ if(right===6) right=5; for(let v=0;v<n;v++) for(let j=0;j<2;j++){ const x=right-j, y=((right+1)&2)===0?n-1-v:v; if(!F[y][x]&&bi<cw.length*8){ M[y][x]=(cw[bi>>>3]>>>(7-(bi&7)))&1; bi++; } } }
+  for(let y=0;y<n;y++) for(let x=0;x<n;x++) if(!F[y][x]&&(x+y)%2===0) M[y][x]^=1;
+  fmt(0); return M;
+}
+function qrSvg(text,px){ const M=qrMake(text); if(!M) return ""; const n=M.length,q=4; let p=""; M.forEach((r,y)=>r.forEach((v,x)=>{ if(v) p+=`M${x+q} ${y+q}h1v1h-1z`; }));
+  return `<svg viewBox="0 0 ${n+2*q} ${n+2*q}" width="${px}" height="${px}" shape-rendering="crispEdges" style="background:#fff;border-radius:8px;max-width:100%;height:auto"><path d="${p}" fill="#000"/></svg>`; }
+
+
+/* ============ PARTY-MODUS: Host spielt nicht mit, nur beim Host läuft die Musik ============
+   Der Host ist Spielleitung (Sitz 0, ohne Zeitleiste). Die Gäste legen die Karte auf dem eigenen Gerät.
+   Ablauf „turn“ = reihum, „sim“ = alle gleichzeitig (schneller = mehr Punkte). Nur die Position zählt. */
+let PT = null;      // Host: vollständiger Zustand
+let PTG = null;     // Gast: zuletzt empfangene Ansicht
+let PT_SEL = null;  // Gast: gewählte Lücke
+function ptReset(){ PT = null; PTG = null; PT_SEL = null; NET.party = false; }
+function ptLink(){ try{ return localStorage.getItem("chronohit_partylink") === "1"; }catch(e){ return false; } }
+function ptOpenSetup(){
+  state.ptForm = state.ptForm || { room:"", name:NET.form.name || "", pw:"", showPw:false, flow:"turn", target:7, limit:30, link:ptLink(), err:"" };
+  state.screen = "partysetup"; render();
+}
+function renderPartySetup(){
+  const f = state.ptForm;
+  const num = (k, lo, hi, label, hint) => `<div><div class="label" style="margin-bottom:6px;">${label}</div><input class="guess-input" type="number" min="${lo}" max="${hi}" value="${f[k]}" oninput="state.ptForm.${k}=+this.value"><div class="hint" style="color:var(--muted);font-size:calc(12px*var(--font-scale));margin-top:4px;">${hint}</div></div>`;
+  app.innerHTML = `
+    <div class="brand"><h1 style="font-size:calc(30px * var(--font-scale));">🎉 Party-Modus</h1></div>
+    <div class="menu-card"><div class="settings-grid">
+      <div class="hint" style="color:var(--muted);line-height:1.6;">Du bist Spielleitung und spielst nicht mit. Nur auf deinem Gerät läuft die Musik, die Gäste legen die Karten auf ihren Handys.</div>
+      <div><div class="label" style="margin-bottom:6px;">Raumname</div><input class="guess-input" maxlength="40" value="${esc(f.room)}" oninput="state.ptForm.room=this.value"></div>
+      <div><div class="label" style="margin-bottom:6px;">Dein Name</div><input class="guess-input" maxlength="20" value="${esc(f.name)}" oninput="state.ptForm.name=this.value"></div>
+      <div><div class="label" style="margin-bottom:6px;">Passwort (mindestens 8 Zeichen)</div>
+        <input class="guess-input" type="${f.showPw ? 'text' : 'password'}" maxlength="64" autocomplete="off" value="${esc(f.pw)}" oninput="state.ptForm.pw=this.value">
+        <div style="display:flex;gap:8px;margin-top:8px;"><button class="btn-ghost btn-small" onclick="state.ptForm.showPw=!state.ptForm.showPw;render()">${f.showPw ? 'Verbergen' : 'Anzeigen'}</button>
+        <button class="btn-ghost btn-small" onclick="state.ptForm.pw=netRandomPassword();state.ptForm.showPw=true;render()">Zufälliges Passwort</button></div></div>
+      <div><div class="label" style="margin-bottom:6px;">Ablauf</div>
+        <select class="guess-input" onchange="state.ptForm.flow=this.value"><option value="turn" ${f.flow === 'turn' ? 'selected' : ''}>Reihum: einer ist dran, die anderen sehen zu</option><option value="sim" ${f.flow === 'sim' ? 'selected' : ''}>Alle gleichzeitig (Kahoot): schneller = mehr Punkte</option></select></div>
+      ${num("target", 2, 25, "Ziel (richtige Karten)", "Wer zuerst so viele Karten richtig auf seiner Zeitleiste hat, gewinnt.")}
+      ${num("limit", 0, 120, "Zeit pro Karte in Sekunden (0 = keine)", "Läuft die Zeit ab, zählt die Karte als falsch.")}
+      <label style="display:flex;gap:10px;align-items:flex-start;"><input type="checkbox" ${f.link ? 'checked' : ''} onchange="state.ptForm.link=this.checked;try{localStorage.setItem('chronohit_partylink',this.checked?'1':'0')}catch(e){}">
+        <span><b>Experimentell:</b> Songs als Spotify-Link öffnen (neuer Tab) statt im eingebauten Player. Ob der Song dort von selbst startet, hängt von Browser und Spotify ab.</span></label>
+      ${f.err ? `<div class="planned-notice" style="border-color:var(--wrong);">${esc(f.err)}</div>` : ``}
+    </div></div>
+    <div class="menu-actions"><button class="btn-primary" onclick="ptCreateRoom()">Raum öffnen</button><button class="btn-ghost" onclick="state.screen='play';render()">← Zurück</button></div>`;
+}
+async function ptCreateRoom(){
+  const f = state.ptForm, room = (f.room || "").trim(), name = netCleanName(f.name);
+  if(room.length < 3) { f.err = "Bitte gib einen Raumnamen mit mindestens 3 Zeichen ein."; return render(); }
+  if(!name){ f.err = "Bitte gib deinen Namen ein."; return render(); }
+  if((f.pw || "").length < 8){ f.err = "Das Passwort muss mindestens 8 Zeichen lang sein."; return render(); }
+  try{ localStorage.setItem("chronohit_netname", name); }catch(e){}
+  const party = { flow:f.flow === "sim" ? "sim" : "turn", target:netInt(f.target, 7, 2, 25), limit:netInt(f.limit, 30, 0, 120), link:!!f.link };
+  const settings = { mode:"multiplayer", difficulty:"normal", target:party.target, tokens:false, turnLimit:party.limit, party };
+  NET.party = true;
+  await netHostOpen(room, f.pw, name, { settings, slot:null, room }, false);
+}
+function ptJoinUrl(){
+  const inv = "Chronohit – Raum: " + NET.roomLabel + "  Passwort: " + NET.hostPw;
+  if(/^https?:$/.test(location.protocol)) return location.origin + location.pathname + "#party=" + encodeURIComponent(NET.roomLabel) + "&pw=" + encodeURIComponent(NET.hostPw);
+  return inv;
+}
+function partyQrHtml(){
+  const svg = qrSvg(ptJoinUrl(), 220);
+  return `<div style="text-align:center;margin:12px 0;">${svg || ''}<div class="hint" style="color:var(--muted);font-size:calc(12px*var(--font-scale));margin-top:6px;">${/^https?:$/.test(location.protocol) ? 'Mit dem Handy scannen: Raum und Passwort sind schon ausgefüllt, du gibst nur noch deinen Namen ein.' : 'Die Seite liegt nur lokal. Der Code enthält deshalb nur den Einladungstext, der unter „Spiel beitreten“ eingefügt werden kann.'}</div></div>`;
+}
+/* ---------- Host: Spielablauf ---------- */
+function ptStart(){
+  const cfg = NET.config.settings.party, guests = NET.seats.filter((s, i) => i > 0 && s.connected);
+  if(!guests.length){ NET.error = "Es wird mindestens 1 Gast benötigt."; return render(); }
+  if(NET.seats.some((x, i) => i > 0 && x.connected && !x.ready)){ NET.error = "Nicht alle Gäste sind bereit."; return render(); }
+  NET.seats = NET.seats.filter(s => s.connected);
+  const deck = shuffle(filteredPool({ genres:{ de:true, en:true, es:true } }).filter(x => x.id));
+  const players = NET.seats.slice(1).map(s => ({ name:s.name, tl:[deck.pop()], ok:0, pts:0, ans:null, at:0, res:null }));
+  if(deck.length < players.length + cfg.target + 2){ NET.error = "Zu wenige Songs für diese Runde."; return render(); }
+  PT = { cfg, deck, players, phase:"draw", round:1, cur:0, song:deck.pop(), deadline:0, summary:null, winners:[] };
+  NET.party = true; NET.started = true; NET.error = ""; state.screen = "party"; ptPush(); render();
+}
+function ptSeatsChanged(){ if(PT){ PT.players.forEach(p => { const s = NET.seats.find(x => netSameName(x.name, p.name)); p.on = !!(s && s.connected); }); ptCheck(); ptPush(); } render(); }
+function ptView(){
+  const P = PT, rev = P.phase === "feedback" || P.phase === "end";
+  return { cfg:P.cfg, phase:P.phase, round:P.round, cur:P.cur, left:P.deadline ? Math.max(0, P.deadline - Date.now()) : null, song:rev && P.song ? { t:P.song.t, a:P.song.a, y:P.song.y } : null,
+    players:P.players.map(p => ({ name:p.name, ok:p.ok, pts:p.pts, on:p.on !== false, done:p.ans != null, res:rev ? p.res : null, tl:p.tl.map(x => ({ t:x.t, a:x.a, y:x.y })) })) };
+}
+function ptPush(){ if(!PT) return; netBroadcast({ t:"pstate", s:ptView() }); }
+function ptSendTo(key){ if(!PT) return; const e = NET.entries.get(key); if(e) netSend(e.conn, { t:"pstate", s:ptView() }); }
+function ptMay(i){ const P = PT, p = P.players[i]; return !!p && P.phase === "placing" && p.ans == null && p.on !== false && (P.cfg.flow === "sim" || P.cur === i); }
+function ptHostAct(entry, d){
+  if(!PT || d.a !== "place") return;
+  const i = PT.players.findIndex(p => netKey(p.name) === entry.key), g = d.g;
+  if(!ptMay(i) || !Number.isInteger(g) || g < 0 || g > PT.players[i].tl.length) return;
+  PT.players[i].ans = g; PT.players[i].at = Date.now(); ptCheck(); ptPush(); render();
+}
+function ptCheck(){
+  const P = PT; if(!P || P.phase !== "placing") return;
+  const need = P.cfg.flow === "sim" ? P.players.filter(p => p.on !== false) : [P.players[P.cur]];
+  if(need.every(p => !p || p.ans != null)) ptResolve();
+}
+function ptPlay(){
+  const P = PT; if(!P || P.phase !== "draw") return;
+  P.phase = "placing"; P.deadline = P.cfg.limit ? Date.now() + P.cfg.limit * 1000 : 0;
+  P.players.forEach(p => { p.ans = null; p.res = null; });
+  if(P.cfg.flow === "turn" && P.players[P.cur].on === false) { ptNextPlayer(); }
+  ptSong(true); ptPush(); render();
+}
+function ptSong(start){
+  const s = PT && PT.song; if(!s) return;
+  if(PT.cfg.link || useFallbackEmbed){ if(start) window.open("https://open.spotify.com/track/" + s.id, "_blank", "noopener"); }
+  else requestSpotifyPlay(s);
+}
+function ptPause(){ try{ pauseSpotifyPlayback(); }catch(e){} }
+function ptNextPlayer(){ const n = PT.players.length; for(let k = 1; k <= n; k++){ const j = (PT.cur + k) % n; if(PT.players[j].on !== false){ PT.cur = j; return; } } }
+function ptResolve(){
+  const P = PT; if(!P || P.phase !== "placing") return;
+  const s = P.song, sim = P.cfg.flow === "sim", order = P.players.map((p, i) => i).filter(i => P.players[i].ans != null).sort((a, b) => P.players[a].at - P.players[b].at);
+  let rank = 0;
+  const act = sim ? P.players.map((p, i) => i) : [P.cur];
+  act.forEach(i => {
+    const p = P.players[i], g = p.ans, tl = p.tl;
+    const ok = g != null && (g === 0 || tl[g - 1].y <= s.y) && (g === tl.length || s.y <= tl[g].y);
+    p.res = { ok, g, late:g == null, pts:0 };
+    if(ok){
+      let b = 0;
+      if(sim){ b = P.cfg.limit ? Math.round(100 * Math.max(0, P.deadline - p.at) / (P.cfg.limit * 1000)) : Math.max(0, 100 - 25 * rank); rank++; }
+      p.res.pts = 100 + b; p.pts += p.res.pts; p.ok++; tl.splice(g, 0, s);
+    }
+  });
+  P.phase = "feedback"; P.deadline = 0; sfx(P.players.some(p => p.res && p.res.ok) ? "correct" : "wrong");
+  ptPush(); render();
+}
+function ptTimeout(){ const P = PT; if(P && P.phase === "placing" && P.deadline && Date.now() >= P.deadline) ptResolve(); }
+function ptNext(){
+  const P = PT; if(!P || P.phase !== "feedback") return;
+  ptPause();
+  const top = P.players.filter(p => p.ok >= P.cfg.target);
+  if(top.length || P.deck.length < 1){ P.phase = "end"; P.winners = P.players.slice().sort((a, b) => b.ok - a.ok || b.pts - a.pts).map(p => p.name); ptPush(); return render(); }
+  if(P.cfg.flow === "turn") ptNextPlayer();
+  P.round++; P.song = P.deck.pop(); P.phase = "draw"; ptPush(); render();
+}
+function ptSkipActive(){ const P = PT; if(P && P.phase === "placing"){ if(P.cfg.flow === "turn") P.players[P.cur].ans = null; ptResolve(); } }
+function ptAgain(){ PT = null; NET.started = false; ptStart(); }
+setInterval(() => { if(NET.role === "host" && PT){ ptTimeout(); if(PT.phase === "placing" && PT.deadline) { const el = document.getElementById("pt-left"); if(el) el.textContent = Math.max(0, Math.ceil((PT.deadline - Date.now()) / 1000)) + " s"; } } }, 500);
+/* ---------- Anzeige ---------- */
+function ptCardHtml(c, hide){ return `<div style="min-width:74px;padding:6px 8px;border:1px solid rgba(128,128,128,.45);border-radius:10px;background:rgba(128,128,128,.14);text-align:center;"><b style="font-size:calc(17px*var(--font-scale));">${esc(c.y)}</b><div style="font-size:calc(11px*var(--font-scale));color:var(--muted);">${esc(c.t)}<br>${esc(c.a)}</div></div>`; }
+function ptTlHtml(p, pick){   // pick = Funktion für Lückenknöpfe (Gast)
+  const gap = g => pick ? `<button class="btn-ghost btn-small" style="min-width:26px;padding:6px 4px;${PT_SEL === g ? 'background:var(--accent,#c9a227);color:#000;' : ''}" onclick="PT_SEL=${g};render()">${PT_SEL === g ? '▼' : '+'}</button>` : '';
+  let h = gap(0); p.tl.forEach((c, i) => { h += ptCardHtml(c) + gap(i + 1); });
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${h}</div>`;
+}
+function ptBoard(V){
+  const rows = V.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.ok - a.p.ok || b.p.pts - a.p.pts);
+  return `<div class="menu-card"><h3>Rangliste · Ziel ${V.cfg.target}</h3>` + rows.map(({ p, i }, k) => `<div class="lobby-row"><span class="lobby-name"><b>${k + 1}.</b> ${esc(p.name)}${p.on ? '' : ' <small>(getrennt)</small>'}${V.phase === 'placing' && (V.cfg.flow === 'sim' || V.cur === i) ? (p.done ? ' ✅' : ' ⏳') : ''}${V.cfg.flow === 'turn' && V.cur === i && V.phase !== 'end' ? ' 👈' : ''}</span><span>${p.ok} ✓ · ${p.pts} P</span></div>`).join("") + `</div>`;
+}
+function ptResultHtml(V){
+  return `<div class="menu-card"><h3>${esc(V.song.y)} · ${esc(V.song.t)}</h3><div class="hint" style="color:var(--muted);">${esc(V.song.a)}</div>` + V.players.filter(p => p.res).map(p => `<div class="lobby-row"><span class="lobby-name">${esc(p.name)}</span><span>${p.res.late ? '⏱ keine Antwort' : p.res.ok ? '✅ +' + p.res.pts : '❌ falsch'}</span></div>`).join("") + `</div>`;
+}
+function ptEndHtml(V){
+  const r = V.players.slice().sort((a, b) => b.ok - a.ok || b.pts - a.pts), medal = ["🥇", "🥈", "🥉"];
+  return `<div class="menu-card" style="text-align:center;"><h2>🏆 ${esc(r[0].name)} gewinnt!</h2>` + r.map((p, k) => `<div class="lobby-row"><span class="lobby-name">${medal[k] || (k + 1) + '.'} ${esc(p.name)}</span><span>${p.ok} ✓ · ${p.pts} P</span></div>`).join("") + `</div>`;
+}
+function renderParty(){
+  if(NET.role === "host" && PT){
+    const V = ptView(), P = PT, flowTxt = P.cfg.flow === "sim" ? "Alle gleichzeitig" : "Reihum";
+    let main = "";
+    if(P.phase === "draw") main = `<div class="menu-card" style="text-align:center;"><h3>Runde ${P.round}${P.cfg.flow === 'turn' ? ' · ' + esc(P.players[P.cur].name) + ' ist dran' : ''}</h3><button class="btn-primary" style="font-size:calc(20px*var(--font-scale));padding:18px 30px;" onclick="ptPlay()">▶ Song abspielen</button></div>`;
+    else if(P.phase === "placing") main = `<div class="menu-card" style="text-align:center;"><h3>🎵 Der Song läuft …</h3>${P.deadline ? `<div id="pt-left" style="font-size:calc(34px*var(--font-scale));font-weight:700;">${Math.ceil((P.deadline - Date.now()) / 1000)} s</div>` : ''}
+      <div class="menu-actions" style="justify-content:center;"><button class="btn-ghost" onclick="ptSong(true)">${P.cfg.link ? '↗ Link erneut öffnen' : '▶ Neu starten'}</button>${P.cfg.link ? '' : `<button class="btn-ghost" onclick="ptPause()">⏸ Pause</button>`}
+      <button class="btn-primary" onclick="ptResolve()">Auflösen</button>${P.cfg.flow === 'turn' ? `<button class="btn-ghost" onclick="ptSkipActive()">Überspringen</button>` : ''}</div></div>`;
+    else if(P.phase === "feedback") main = ptResultHtml(V) + `<div class="menu-actions"><button class="btn-primary" onclick="ptNext()">Weiter ▶</button></div>`;
+    else main = ptEndHtml(V) + `<div class="menu-actions"><button class="btn-primary" onclick="ptAgain()">Nochmal (gleiche Gruppe)</button></div>`;
+    const cur = P.cfg.flow === "turn" && P.phase !== "end" ? `<div class="menu-card"><h3>Zeitleiste von ${esc(P.players[P.cur].name)}</h3>${ptTlHtml(V.players[P.cur])}</div>` : "";
+    app.innerHTML = `<div class="brand"><h1 style="font-size:calc(26px*var(--font-scale));">🎉 ${esc(NET.roomLabel)}</h1><div class="hint" style="color:var(--muted);">${flowTxt} · Spielleitung (spielt nicht mit)</div></div>${main}${cur}${ptBoard(V)}
+      <div class="menu-actions"><button class="btn-ghost" onclick="NET.ptQr=!NET.ptQr;render()">📱 QR-Code</button><button class="btn-ghost" onclick="netShowInvite()">Passwort</button><button class="btn-ghost" onclick="if(NET.ptConfirm){ NET.ptConfirm=false; netLobbyClose(); } else { NET.ptConfirm=true; render(); }">${NET.ptConfirm ? 'Wirklich für alle schließen?' : 'Raum schließen'}</button></div>${NET.ptQr ? `<div class="menu-card">${partyQrHtml()}</div>` : ''}`;
+    return;
+  }
+  const V = PTG;
+  if(!V){ app.innerHTML = `<div class="menu-card"><p>Warte auf den Host …</p></div>`; return; }
+  const me = V.players.findIndex(p => netSameName(p.name, NET.myName)), mine = V.players[me];
+  const can = me >= 0 && V.phase === "placing" && !mine.done && (V.cfg.flow === "sim" || V.cur === me);
+  let msg = "";
+  if(me < 0) msg = "👁 Du schaust zu.";
+  else if(V.phase === "draw") msg = "Gleich geht es los. Der Host startet den Song.";
+  else if(V.phase === "placing") msg = can ? "🎵 Der Song läuft beim Host. Tippe auf das +, wo er hingehört, und bestätige." : mine.done ? "✅ Antwort abgeschickt, warte auf die anderen …" : "Du wartest, " + esc(V.players[V.cur].name) + " ist dran.";
+  else if(V.phase === "feedback") msg = mine && mine.res ? (mine.res.late ? "⏱ Keine Antwort." : mine.res.ok ? "✅ Richtig! +" + mine.res.pts + " Punkte" : "❌ Leider falsch.") : "Auflösung";
+  const body = V.phase === "end" ? ptEndHtml(V) : (V.phase === "feedback" && V.song ? ptResultHtml(V) : "");
+  app.innerHTML = `<div class="brand"><h1 style="font-size:calc(24px*var(--font-scale));">🎉 Party</h1><div class="hint" style="color:var(--muted);">Runde ${V.round} · Ziel ${V.cfg.target}${V.left != null ? ' · ' + Math.ceil(V.left / 1000) + ' s' : ''}</div></div>
+    <div class="menu-card"><div class="planned-notice">${msg}</div></div>${body}
+    ${mine && V.phase !== "end" ? `<div class="menu-card"><h3>Deine Zeitleiste</h3>${ptTlHtml(mine, can)}${can ? `<div class="menu-actions" style="margin-top:12px;"><button class="btn-primary" ${PT_SEL == null ? 'disabled' : ''} onclick="ptGuestPlace()">✓ Bestätigen</button></div>` : ''}</div>` : ''}${ptBoard(V)}
+    <div class="menu-actions"><button class="btn-ghost" onclick="netLobbyClose()">Verlassen</button></div>`;
+}
+function ptGuestPlace(){ if(PT_SEL == null) return; netSendHost({ t:"pact", a:"place", g:PT_SEL }); PT_SEL = null; }
+function ptGuestApply(d){
+  const s = d && d.s; if(!s || !Array.isArray(s.players)) return;
+  const cl = c => ({ t:String(c.t || "").slice(0, 80), a:String(c.a || "").slice(0, 80), y:netInt(c.y, 0, 0, 3000) });
+  const prev = PTG;
+  PTG = { cfg:{ flow:s.cfg && s.cfg.flow === "sim" ? "sim" : "turn", target:netInt(s.cfg && s.cfg.target, 7, 1, 100) }, phase:["draw", "placing", "feedback", "end"].includes(s.phase) ? s.phase : "draw", round:netInt(s.round, 1, 1, 9999), cur:netInt(s.cur, 0, 0, 200),
+    left:typeof s.left === "number" ? s.left : null, song:s.song ? cl(s.song) : null,
+    players:s.players.slice(0, 100).map(p => ({ name:netCleanName(p.name), ok:netInt(p.ok, 0, 0, 999), pts:netInt(p.pts, 0, 0, 999999), on:p.on !== false, done:!!p.done, res:p.res ? { ok:!!p.res.ok, late:!!p.res.late, pts:netInt(p.res.pts, 0, 0, 999) } : null, tl:(Array.isArray(p.tl) ? p.tl : []).slice(0, 120).map(cl) })) };
+  if(!prev || prev.round !== PTG.round || prev.phase !== PTG.phase) PT_SEL = null;
+  NET.started = true; state.screen = "party"; render();
+}
+FEAT_SCREENS.partysetup = renderPartySetup; FEAT_SCREENS.party = renderParty;
+/* Beitritt per QR-Code: #party=Raum&pw=Passwort */
+(function(){
+  const m = /^#party=([^&]*)&pw=(.*)$/.exec(location.hash || ""); if(!m) return;
+  let room = "", pw = ""; try{ room = decodeURIComponent(m[1]); pw = decodeURIComponent(m[2]); }catch(e){ return; }
+  try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
+  let n = 0; const t = setInterval(() => { if(state.screen === "menu" || ++n > 2400){ clearInterval(t); if(state.screen === "menu"){ NET.form.room = room.slice(0, 40); NET.form.pw = pw.slice(0, 64); NET.form.inviteOk = true; openJoin(); } } }, 250);
+})();
 
 /* ---------- NRC: Tipp-/Klick-Welle ---------- */
 document.addEventListener("pointerdown", e => {
@@ -11649,10 +11891,12 @@ function netGuestConnect(first){
           const seats = Array.isArray(d.seats) ? d.seats.slice(0, NET_MAX_PLAYERS).map(x => ({ name: netCleanName(x && x.name), connected: !!(x && x.connected), ready: !!(x && x.ready), team: netInt(x && x.team, 0, 0, 3), diff: ["normal", "pro", "expert"].includes(x && x.diff) ? x.diff : "normal", hc: hcClean(x && x.hc) })).filter(x => x.name) : [];
           const i = d.info || {};
           NET.lobby = { seats, info: { room: String(i.room || "").slice(0, 60), mode: i.mode, difficulty: i.difficulty, target: netInt(i.target, 10, 1, 100), turnLimit: netInt(i.turnLimit, 0, 0, 600), tokens: !!i.tokens, resume: !!i.resume, ordered: !!i.ordered, teams: netInt(i.teams, 0, 0, 4), handicap: !!i.handicap, start: netInt(i.start, 0, 0, NET_MAX_PLAYERS), specs: Array.isArray(i.specs) ? i.specs.slice(0, 20).map(netCleanName).filter(Boolean) : [] } };
+          NET.lobby.info.party = !!(d.info && d.info.party);
           if(!state.online){ if(state.screen === "join" || state.screen === "online") state.screen = "lobby"; netUiUpdate(); }
           break;
         }
         case "react": { if(NET_REACTS.includes(d.e)) showReaction(netCleanName(d.n) || "?", d.e); break; }
+        case "pstate": ptGuestApply(d); break;
         case "state": netGuestApplyState(d); break;
         case "vlist": VC.ids = (Array.isArray(d.ids) ? d.ids : []).filter(x => VC_ID.test(String(x))).slice(0, 100); vcSync(); break;
         case "avatars": NET.avatars = avCleanMap(d.m); netUiUpdate(); break;
@@ -11698,6 +11942,7 @@ function renderOnlineHub(){
       </p>
       <div class="menu-actions">
         <button class="btn-primary" onclick="startCreateWizard(true)">Spiel eröffnen</button>
+        <button class="btn-primary" onclick="ptOpenSetup()">🎉 Party-Modus (Host spielt nicht mit)</button>
         <button class="btn-primary" onclick="openJoin()">Spiel beitreten</button>
         <button class="btn-ghost" onclick="backToMenuInstant()">← Zurück zum Hauptmenü</button>
       </div>
@@ -11851,7 +12096,7 @@ function renderLobby(){
   const rows = seats.map((_, k) => (k + st) % nSeats).map((i, k) => { const x = seats[i]; return `
     <div class="lobby-row">
       ${avatarHtml(x)}
-      <span class="lobby-name">${info.ordered ? '<b>' + (k + 1) + '.</b> ' : ''}${esc(x.name)}${achChipsHtml(x.name)}${i === 0 ? ' <small>(Gastgeber)</small>' : ''}${netSameName(x.name, NET.myName) ? ' <small>(du)</small>' : ''}</span>
+      <span class="lobby-name">${info.ordered ? '<b>' + (k + 1) + '.</b> ' : ''}${esc(x.name)}${achChipsHtml(x.name)}${i === 0 ? (info.party ? ' <small>(Spielleitung, spielt nicht mit)</small>' : ' <small>(Gastgeber)</small>') : ''}${netSameName(x.name, NET.myName) ? ' <small>(du)</small>' : ''}</span>
       ${info.handicap && !info.resume ? lobbyDiffHtml(host, i, x) : ``}
       ${info.teams && !info.resume ? lobbyTeamHtml(host, i, x, info.teams) : ``}
       ${!info.resume ? `<span class="lobby-ready" style="font-size:calc(13px * var(--font-scale)); color:${i === 0 || (x.connected && x.ready) ? 'var(--correct, #3ecf8e)' : 'var(--muted)'};">${i === 0 ? '✓ Bereit' : (x.connected && x.ready ? '✓ Bereit' : 'Wartet …')}</span>` : ``}
@@ -11868,7 +12113,7 @@ function renderLobby(){
     <div class="menu-card">
       <h3>${esc(info.room || NET.roomLabel || '')}</h3>
       <div class="hint" style="color:var(--muted); font-size:calc(13px * var(--font-scale)); margin-bottom:10px;">
-        ${info.mode ? esc(modeLabel(info.mode)) : ''}${info.difficulty ? ' · ' + esc(difficultyLabel(info.difficulty)) : ''}${info.target ? ' · Ziel ' + info.target : ''}${info.turnLimit ? ' · ' + info.turnLimit + ' s pro Zug' : ''}
+        ${info.party ? '🎉 Party-Modus' : (info.mode ? esc(modeLabel(info.mode)) : '')}${info.difficulty && !info.party ? ' · ' + esc(difficultyLabel(info.difficulty)) : ''}${info.target ? ' · Ziel ' + info.target : ''}${info.turnLimit ? ' · ' + info.turnLimit + ' s pro Zug' : ''}
       </div>
       ${host ? `
         <div class="pw-row">
@@ -11876,6 +12121,7 @@ function renderLobby(){
           <button class="btn-ghost btn-small" onclick="NET.showPw=!NET.showPw; render()">${NET.showPw ? 'Verbergen' : 'Anzeigen'}</button>
           <button class="btn-ghost btn-small" onclick="netCopy('Chronohit – Raum: ' + NET.roomLabel + '  Passwort: ' + NET.hostPw)">Einladung kopieren</button>
         </div>` : ``}
+      ${host && info.party ? partyQrHtml() : ``}
       <div class="lobby-list">${rows}</div>
       <div class="hint" style="color:var(--muted); font-size:calc(13px * var(--font-scale)); margin-top:10px;">${connected} / ${netJoinCap()} Spieler verbunden</div>
       ${statusText ? `<div class="planned-notice" style="margin-top:12px;">${statusText}</div>` : ``}
