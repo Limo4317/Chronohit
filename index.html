@@ -12096,9 +12096,9 @@ function ptResolve(){
       if(P.cfg.coins && tOk && aOk){ p.coins = (p.coins || 0) + 1; p.res.coin = true; }
     }
     if(ok){
-      let b = 0;
-      if(sim){ b = P.cfg.limit ? Math.min(100, Math.round(100 * Math.max(0, P.deadline - p.at) / (P.cfg.limit * 1000))) : Math.max(0, 100 - 25 * rank); rank++; }
-      p.res.pts += 100 + (g === -2 ? 0 : b); p.pts += 100 + (g === -2 ? 0 : b); p.ok++; tl.splice(gg, 0, s);
+      let gain = 100;
+      if(sim){ gain = g === -2 ? 500 : P.cfg.limit ? Math.round(500 + 500 * Math.min(1, Math.max(0, P.deadline - p.at) / (P.cfg.limit * 1000))) : Math.max(500, 1000 - 100 * rank); rank++; }   // wie bei Kahoot: sofort = 1000, Ablauf der Zeit = 500
+      p.res.pts += gain; p.pts += gain; p.ok++; tl.splice(gg, 0, s);
     }
   });
   P.phase = "feedback"; P.deadline = 0; sfx(P.players.some(p => p.res && p.res.ok) ? "correct" : "wrong");
@@ -12175,7 +12175,7 @@ function ptGuestApply(d){
   const prev = PTG;
   PTG = { cfg:{ guess:!!(s.cfg && s.cfg.guess), coins:!!(s.cfg && s.cfg.coins), flow:s.cfg && s.cfg.flow === "sim" ? "sim" : "turn", target:netInt(s.cfg && s.cfg.target, 7, 1, 100), songs:netInt(s.cfg && s.cfg.songs, 1, 1, 1000) }, phase:["draw", "placing", "feedback", "end"].includes(s.phase) ? s.phase : "draw", round:netInt(s.round, 1, 1, 9999), cur:netInt(s.cur, 0, 0, 200),
     left:typeof s.left === "number" ? s.left : null, song:s.song ? cl(s.song) : null,
-    players:s.players.slice(0, 100).map(p => ({ name:netCleanName(p.name), coins:netInt(p.coins, 0, 0, 999), ok:netInt(p.ok, 0, 0, 999), pts:netInt(p.pts, 0, 0, 999999), on:p.on !== false, done:!!p.done, res:p.res ? { ok:!!p.res.ok, late:!!p.res.late, skip:!!p.res.skip, buy:!!p.res.buy, gt:!!p.res.gt, ga:!!p.res.ga, coin:!!p.res.coin, pts:netInt(p.res.pts, 0, 0, 999) } : null, tl:(Array.isArray(p.tl) ? p.tl : []).slice(0, 120).map(cl) })) };
+    players:s.players.slice(0, 100).map(p => ({ name:netCleanName(p.name), coins:netInt(p.coins, 0, 0, 999), ok:netInt(p.ok, 0, 0, 999), pts:netInt(p.pts, 0, 0, 999999), on:p.on !== false, done:!!p.done, res:p.res ? { ok:!!p.res.ok, late:!!p.res.late, skip:!!p.res.skip, buy:!!p.res.buy, gt:!!p.res.gt, ga:!!p.res.ga, coin:!!p.res.coin, pts:netInt(p.res.pts, 0, 0, 9999999) } : null, tl:(Array.isArray(p.tl) ? p.tl : []).slice(0, 120).map(cl) })) };
   const newR = !prev || prev.round !== PTG.round || prev.phase !== PTG.phase;
   if(newR){ PT_SEL = null; PT_GT = ""; PT_GA = ""; }
   NET.started = true; state.screen = "party";
