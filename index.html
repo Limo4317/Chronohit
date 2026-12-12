@@ -6870,10 +6870,10 @@ function wrappedBuild(year){
   ].filter(Boolean);
 }
 function wrappedImage(){
-  const sl = WR.slides, c = document.createElement("canvas"); c.width = 1080; c.height = 1350; const g = c.getContext("2d"), _ft = g.fillText.bind(g), _tr = t => { try{ return i18nText(t); }catch(e){ return t; } };
-  g.fillText = (t, x, y) => { t = String(t); const m = /^([^\p{L}\p{N}\s]{1,8}) (.+)$/u.exec(t); _ft(m ? m[1] + " " + _tr(m[2]) : _tr(t), x, y); };
+  const sl = WR.slides, c = document.createElement("canvas"); c.width = 1500; c.height = 1350; const g = c.getContext("2d"), _ft = g.fillText.bind(g), _tr = t => { try{ return i18nLang() === "de" ? t : i18nText(t); }catch(e){ return t; } };
+  g.fillText = (t, x, y) => { t = String(t); const m = /^([^\p{L}\p{N}\s]{1,8}) (.+)$/u.exec(t); const r = m ? m[1] + " " + _tr(m[2]) : _tr(t); let sz = +(/(\d+)px/.exec(g.font) || [0, 40])[1]; const f0 = g.font; while(sz > 24 && g.measureText(r).width > c.width - 120){ sz -= 2; g.font = f0.replace(/\d+px/, sz + "px"); } _ft(r, c.width / 2, y); g.font = f0; };
   const cs = getComputedStyle(document.documentElement), acc = (cs.getPropertyValue("--accent") || "#e0a030").trim() || "#e0a030";
-  const grd = g.createLinearGradient(0, 0, 1080, 1350); grd.addColorStop(0, "#1b1b2f"); grd.addColorStop(1, "#3b1f4b"); g.fillStyle = grd; g.fillRect(0, 0, 1080, 1350);
+  const grd = g.createLinearGradient(0, 0, 1500, 1350); grd.addColorStop(0, "#1b1b2f"); grd.addColorStop(1, "#3b1f4b"); g.fillStyle = grd; g.fillRect(0, 0, 1500, 1350);
   g.fillStyle = acc; g.font = "bold 72px sans-serif"; g.textAlign = "center"; g.fillText("Chronohit Jahresrückblick " + WR.year, 540, 140);
   let y = 290; sl.slice(1, -1).forEach(s => { g.fillStyle = "#ffffffcc"; g.font = "40px sans-serif"; g.fillText(s.e + " " + s.t, 540, y); g.fillStyle = "#fff"; g.font = "bold 88px sans-serif"; g.fillText(String(s.b).slice(0, 14), 540, y + 95); y += 190; });
   const last = sl[sl.length - 1]; g.fillStyle = acc; g.font = "bold 76px sans-serif"; g.fillText(last.b, 540, 1270);
@@ -6883,7 +6883,6 @@ function wrappedShare(){
   const c = wrappedImage();
   c.toBlob(async blob => { if(!blob) return;
     const f = new File([blob], "chronohit-wrapped-" + WR.year + ".png", { type:"image/png" });
-    try{ if(navigator.canShare && navigator.canShare({ files:[f] })){ await navigator.share({ files:[f], title:"Mein Chronohit Jahresrückblick " + WR.year }); return; } }catch(e){}
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); toast("Bild gespeichert");
   });
 }
