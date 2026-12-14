@@ -75,7 +75,7 @@
     --line: #c9c7b3;
   }
 
-  /* ---- Theme: Modern (Konsolen-Look, leicht transparent) ---- */
+  /* ---- Theme: Modern (Konsolen-Look, leicht angeglast) ---- */
   :root[data-design="modern"]{
     --bg: #0d1416;
     --bg-2: #10181a;
@@ -3182,7 +3182,55 @@ const SONGS_RAW = [
   {t:"So wie ich dich liebe", a:"Tim Peters", y:2024, g:"de", id:"2jOaN1rmIXyTpSIsE3dXMT", s:["schlager"], c:["schlager_party", "streaming", "love"], v:3},
   {t:"Para Siempre (Für immer)", a:"Sarah Engels", y:2023, g:"de", id:"0RadtEfMRUN7sWqRV1zHaS", s:["schlager", "pop"], c:["schlager_party", "streaming", "party"], v:3},
   {t:"Schau mal herein", a:"Helene Fischer & Florian Silbereisen", y:2024, g:"de", id:"0f6pPvxwkvBFaIpfhAQHgt", s:["schlager", "pop"], c:["schlager_party", "streaming"], v:3},
-  {t:"Drinking Wine Feeling Fine", a:"Vincent Gross & Olaf der Flipper", y:2025, g:"de", id:"4gUFxJ0FH76iMgsePtYdYr", s:["schlager"], c:["schlager_party", "streaming"], v:3}
+  {t:"Drinking Wine Feeling Fine", a:"Vincent Gross & Olaf der Flipper", y:2025, g:"de", id:"4gUFxJ0FH76iMgsePtYdYr", s:["schlager"], c:["schlager_party", "streaming"], v:3},
+  /* Weihnachts-Paket (Playlist „100 Greatest Christmas Songs Ever“), Dezember 2026 */
+  {t:"Snowman", a:"Sia", y:2017, g:"en", id:"7uoFMmxln0GPXQ0AcCBXRq", s:["pop"], c:["christmas", "streaming"], v:4},
+  {t:"Jingle Bell Rock", a:"Bobby Helms", y:1957, g:"en", id:"3hBXvHLlTHvnbwrPbeoyAj", s:["rock", "country"], c:["christmas", "oldies"], v:4},
+  {t:"Fairytale of New York", a:"The Pogues & Kirsty MacColl", y:1987, g:"en", id:"3VTNVsTTu05dmTsVFrmGpK", s:["rock", "country"], c:["christmas", "feat", "classics", "ballad"], v:4},
+  {t:"Santa, Can't You Hear Me", a:"Kelly Clarkson & Ariana Grande", y:2021, g:"en", id:"2O3MQ6H3gjrIWDcpeTrikT", s:["pop"], c:["christmas", "feat", "streaming"], v:4},
+  {t:"Christmas Lights", a:"Coldplay", y:2010, g:"en", id:"4fzyvSu73BhGvi96p2zwjL", s:["rock", "pop"], c:["christmas", "radio"], v:4},
+  {t:"This Christmas", a:"Donny Hathaway", y:1970, g:"en", id:"7MSYSOobsombc1mbDWFxtD", s:["rnb"], c:["christmas", "classics"], v:4},
+  {t:"Merry Christmas", a:"Ed Sheeran & Elton John", y:2021, g:"en", id:"3bH2Eu9A9ymI4UnGHRmoXg", s:["pop"], c:["christmas", "feat", "streaming"], v:4},
+  {t:"DJ Play a Christmas Song", a:"Cher", y:2023, g:"en", id:"18uSfZqFBxQFi8CsXOIbhy", s:["pop", "dance"], c:["christmas", "streaming"], v:4},
+  {t:"It's the Most Wonderful Time of the Year", a:"Andy Williams", y:1963, g:"en", id:"5hslUAKq9I9CG2bAulFkHN", s:["pop"], c:["christmas", "oldies"], v:4},
+  {t:"Underneath the Tree", a:"Kelly Clarkson", y:2013, g:"en", id:"3YZE5qDV7u1ZD1gZc47ZeR", s:["pop"], c:["christmas", "radio"], v:4},
+  {t:"Under the Tree", a:"Ed Sheeran", y:2024, g:"en", id:"3emyfamOMxgrus8oZQh6Mx", s:["pop"], c:["christmas", "film", "streaming"], v:4},
+  {t:"Santa Tell Me", a:"Ariana Grande", y:2014, g:"en", id:"0lizgQ7Qw35od7CYaoMBZb", s:["pop", "rnb"], c:["christmas", "radio"], v:4},
+  {t:"XMAS", a:"Kylie Minogue", y:2025, g:"en", id:"4vEvgcU9aSuI7yQyAXHDsl", s:["pop", "dance"], c:["christmas", "streaming"], v:4},
+  {t:"Mistletoe", a:"Justin Bieber", y:2011, g:"en", id:"7xapw9Oy21WpfEcib2ErSA", s:["pop"], c:["christmas", "radio"], v:4},
+  {t:"Take Me Home for Christmas", a:"Dan + Shay", y:2020, g:"en", id:"7jTPldVF7Zt9KBQ94Mgr0M", s:["country", "pop"], c:["christmas", "love", "streaming"], v:4},
+  {t:"Cuddle Up, Cozy Down Christmas", a:"Dolly Parton & Michael Bublé", y:2020, g:"en", id:"1DGP5KnQbs9ApHKxOH2rb3", s:["country", "pop"], c:["christmas", "feat", "streaming"], v:4},
+  {t:"Here Comes Santa Claus (Right Down Santa Claus Lane)", a:"Gene Autry", y:1947, g:"en", id:"25leEEaz1gIpp7o21Fqyjo", s:["country"], c:["christmas", "oldies"], v:4},
+  {t:"You Make It Feel Like Christmas", a:"Gwen Stefani & Blake Shelton", y:2017, g:"en", id:"2OQ6a4CfUeYskpTTgyawyJ", s:["pop", "country"], c:["christmas", "feat", "love", "streaming"], v:4},
+  {t:"Santa's Coming for Us", a:"Sia", y:2017, g:"en", id:"1N1ZpYUJc9fwrqk53FGgWv", s:["pop"], c:["christmas", "streaming"], v:4},
+  {t:"Together This Christmas", a:"Maisie Peters", y:2022, g:"en", id:"4HFjy6OPBSzZdm1b0xBM3D", s:["pop"], c:["christmas", "film", "love", "streaming"], v:4},
+  {t:"2000 Miles", a:"Pretenders", y:1983, g:"en", id:"2qLv2OcKEsWXOlaO1Q5OH1", s:["rock"], c:["christmas", "classics", "ballad"], v:4},
+  {t:"Officially Christmas", a:"Dan + Shay", y:2021, g:"en", id:"7Kr4PZ2XFbaQ28sA1ZeIKa", s:["country", "pop"], c:["christmas", "streaming"], v:4},
+  {t:"Lonely This Christmas", a:"Mud", y:1974, g:"en", id:"1pVbEGfj945M4TrRPWUPSm", s:["rock", "pop"], c:["christmas", "classics", "ballad"], v:4},
+  {t:"Maybe This Christmas", a:"Michael Bublé & Carly Pearce", y:2024, g:"en", id:"3oef7EIlHHOXYIM1OMQAaH", s:["pop", "country"], c:["christmas", "feat", "streaming", "ballad"], v:4},
+  {t:"Merry Christmas, Happy Holidays", a:"*NSYNC", y:1998, g:"en", id:"4v9WbaxW8HdjqfUiWYWsII", s:["pop"], c:["christmas", "classics"], v:4},
+  {t:"Mistletoe and Wine", a:"Cliff Richard", y:1988, g:"en", id:"6z5poUMwOJIQID5wAfZUjQ", s:["pop"], c:["christmas", "classics"], v:4},
+  {t:"This Time of Year", a:"Kylie Minogue", y:2025, g:"en", id:"1gaIo5EzATXDsJoYgfklSc", s:["pop"], c:["christmas", "streaming"], v:4},
+  {t:"You're a Mean One, Mr. Grinch", a:"Thurl Ravenscroft", y:1966, g:"en", id:"4qP2V09IpTct5A1ZSnr1zh", s:["pop"], c:["christmas", "film", "oldies"], v:4},
+  {t:"Stay Another Day", a:"East 17", y:1994, g:"en", id:"4wYCe9tSmUolNU4WmJKbZy", s:["pop"], c:["christmas", "classics", "ballad"], v:4},
+  {t:"Everybody's Home for Christmas", a:"Lea Heart", y:2022, g:"en", id:"2xGXAjb8ES9dvT3uN0dPPT", s:["pop"], c:["christmas", "streaming"], v:4},
+  {t:"Another Year", a:"James Blunt", y:2026, g:"en", id:"4Yqb6sPH48bk4bgfmeNEkX", s:["pop"], c:["christmas", "streaming", "ballad"], v:4},
+  {t:"Christmas Saves the Year", a:"Twenty One Pilots", y:2020, g:"en", id:"4ZiR2ymuzhQMlHRk0sQUb7", s:["pop", "indie"], c:["christmas", "streaming"], v:4},
+  {t:"Christmas in New England", a:"Ryan Peter Murphy", y:2026, g:"en", id:"1EC1ZsLtwpCYtnmH5gwFnF", s:["pop"], c:["christmas", "streaming"], v:4},
+  {t:"Where Are You Christmas", a:"Faith Hill", y:2000, g:"en", id:"1msuiw6pnXYfxZ7Edyit9U", s:["pop", "country"], c:["christmas", "film", "radio", "ballad"], v:4},
+  {t:"Believe", a:"Josh Groban", y:2004, g:"en", id:"2vJAjPkVMPKkR3xd2wacZa", s:["pop"], c:["christmas", "film", "radio", "ballad"], v:4},
+  {t:"1 Wish", a:"Ava Max", y:2024, g:"en", id:"1knrvScmRb6ZCPPsBzDHcy", s:["pop", "dance"], c:["christmas", "streaming"], v:4},
+  {t:"Merry Xmas Everybody", a:"Slade", y:1973, g:"en", id:"0z5jr9YE1siursT3dJUwDV", s:["rock", "pop"], c:["christmas", "classics"], v:4},
+  {t:"This Time of Year", a:"Gasolina", y:2025, g:"en", id:"2tCGDKeCHstaxK8315wvR9", s:["pop"], c:["christmas", "streaming"], v:4},
+  /* Weihnachts-Paket, Traditionals (Jahr = Aufnahme der jeweiligen Fassung) */
+  {t:"Silent Night", a:"Teddy Swims", y:2021, g:"en", id:"21JEOjSacYSxx3AAa5ncBM", s:["rnb", "pop"], c:["christmas", "streaming"], v:4},
+  {t:"O Holy Night", a:"Ravyn Lenae", y:2025, g:"en", id:"7L3OGWgJMQdXSbY3zgUt1Q", s:["rnb", "pop"], c:["christmas", "streaming"], v:4},
+  {t:"O Holy Night", a:"Josh Groban", y:2007, g:"en", id:"6JY1Bv099vhkeAHuSjNlQJ", s:["pop", "klassik"], c:["christmas", "radio"], v:4},
+  {t:"The First Noël", a:"Josh Groban & Faith Hill", y:2007, g:"en", id:"1sEC3X76vXgpsgnfaXEMwR", s:["pop", "klassik"], c:["christmas", "feat", "radio"], v:4},
+  {t:"Silent Night", a:"Michael Bublé", y:2011, g:"en", id:"6hPaTWf6zuddDf2VNzYdAo", s:["jazz", "pop"], c:["christmas", "radio"], v:4},
+  {t:"Navidad, Navidad", a:"Luis Miguel", y:2006, g:"es", id:"683fOEDnFrDuFM9oMpuEhK", s:["latin", "pop"], c:["christmas", "radio"], v:4},
+  {t:"oíche chiúin (silent night)", a:"amy michelle", y:2024, g:"en", id:"5BhPAnwbjJkbIE3zMgCQoH", s:["pop"], c:["christmas", "streaming"], v:4},
+  {t:"Carol of the Bells", a:"George Winston", y:1982, g:"en", id:"75vSIO1nZtPcroF9H7lbp2", s:["klassik"], c:["christmas", "klassik", "classics"], v:4}
 ];
 
 // Doppelt erfasste Songs (gleicher Titel + gleicher Interpret) nur einmal verwenden
