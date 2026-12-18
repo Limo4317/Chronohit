@@ -4627,6 +4627,7 @@ function infoRow(key, label, desc, controlHtml){
 
 /* ============ SPLASH ============ */
 function goToMenu(){
+  if(prefs.reduceMotion){ state.screen = "menu"; render(); return; }   // Animationen reduziert: Ladeanimation komplett überspringen
   state.screen = "loading";
   render();
   setTimeout(() => {
@@ -4788,9 +4789,9 @@ function themeGroupsHtml(){
   const custom = by("custom");
   return `<div class="theme-list">${rest.map(themeSwatchHtml).join("")}</div>${grp("🏆 Freischaltbar (Errungenschaften)", unlockKeys)}${grp("🌱 Jahreszeiten", THEME_SEASONS)}${grp("🎉 Feiertage", THEME_HOLIDAYS)}${custom ? `<div class="theme-list" style="margin-top:10px;">${themeSwatchHtml(custom)}</div>` : ""}`;
 }
-const SUB_KIDS = { "":["look","game","language","diag","experimental"], look:["appearance","sound"], appearance:["themes","display","access","collection"], game:["play","save","profile"] };
-const SUB_PARENT = { appearance:"look", sound:"look", themes:"appearance", display:"appearance", access:"appearance", collection:"appearance", play:"game", save:"game", profile:"game" };
-const SETTINGS_SUBS = [["look","🎨 Aussehen & Ton"],["appearance","🖌️ Aussehen"],["game","🎮 Spieleinstellungen"],["collection","💿 Platten, Karten & Konfetti"],["language","🌐 Sprache"],["themes","🎨 Farbschemas"],["display","👁️ Darstellung"],["access","♿ Barrierefreiheit"],["save","💾 Speichern"],["play","🎮 Spielen"],["sound","🔊 Ton"],["profile","🖼️ Profilbild"],["diag","🔧 Verbindungsdiagnose"],["experimental","🧪 Experimentelles"]];
+const SUB_KIDS = { "":["appearance","sound","game","language","diag","experimental"], appearance:["themes","display","access","collection"], game:["play","save","profile"] };
+const SUB_PARENT = { themes:"appearance", display:"appearance", access:"appearance", collection:"appearance", play:"game", save:"game", profile:"game" };
+const SETTINGS_SUBS = [["appearance","🖌️ Aussehen"],["game","🎮 Spieleinstellungen"],["collection","💿 Platten, Karten & Konfetti"],["language","🌐 Sprache"],["themes","🎨 Farbschemas"],["display","👁️ Darstellung"],["access","♿ Barrierefreiheit"],["save","💾 Speichern"],["play","🎮 Spielen"],["sound","🔊 Ton"],["profile","🖼️ Profilbild"],["diag","🔧 Verbindungsdiagnose"],["experimental","🧪 Experimentelles"]];
 function renderAutoThemeCard(){
   const m = prefs.autoTheme || "off", opts = [];
   THEME_INFO.filter(themeUnlocked).forEach(t => { if(t.key === "custom"){ if(prefs.customSlots) [1, 2, 3].forEach(n => opts.push([n === 1 ? "custom" : "custom" + n, "Benutzerdefiniert " + n])); else opts.push(["custom", "Benutzerdefiniert"]); } else opts.push([t.key, t.label]); });
@@ -9373,7 +9374,7 @@ function renderDeleteOnFinishModal(){
 function updateDocumentTitle(){
   const sc = state.screen, B = " – Chronohit", st = state.settings || {};
   const kindName = state.qg ? (state.qg.kind === "year" ? "Jahr-Schätzen" : "Interpret-Quiz") : "";
-  const subs = { look:"Aussehen & Ton", appearance:"Aussehen", game:"Spieleinstellungen", collection:"Platten, Karten & Konfetti", access:"Barrierefreiheit", language:"Sprache", themes:"Farbschemas", display:"Darstellung", save:"Speichern", play:"Spielen", sound:"Klang", profile:"Profilbild", diag:"Verbindungsdiagnose", experimental:"Experimentelles" };
+  const subs = { appearance:"Aussehen", game:"Spieleinstellungen", collection:"Platten, Karten & Konfetti", access:"Barrierefreiheit", language:"Sprache", themes:"Farbschemas", display:"Darstellung", save:"Speichern", play:"Spielen", sound:"Ton", profile:"Profilbild", diag:"Verbindungsdiagnose", experimental:"Experimentelles" };
   let t = "Chronohit";
   if(sc === "game"){
     if(state.qg) t = kindName + " · Runde " + state.qg.round + "/" + state.qg.total + B;
