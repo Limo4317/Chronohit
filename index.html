@@ -4825,7 +4825,7 @@ function renderExperimentalCard(){
     <div class="setting-row"><div><div class="label">IP-Adressen verbergen (TURN-Relay)</div><div class="hint">Leitet alle Online-Verbindungen (Spiel und Sprachchat) über einen TURN-Server, sodass sich die Spielenden nicht direkt sehen. Dafür brauchst du die Adresse eines TURN-Servers (zum Beispiel ein eigener coturn oder ein Anbieter), alle Teilnehmenden müssen dieselbe Einstellung nutzen. Ganz unsichtbar bist du trotzdem nicht: der TURN-Betreiber und der PeerJS-Vermittlungsserver sehen deine IP. Ist der Server nicht erreichbar, scheitert die Verbindung.</div></div>${prefSwitchHtml("relayOnly")}</div>
     <div class="setting-row"><div><div class="label">♿ Screenreader-Modus</div><div class="hint">⚠️ Funktioniert noch nicht zu 100 %: Manche Bereiche werden noch nicht oder nur unvollständig angesagt. Sagt Spielereignisse an (neue Karte, richtig/falsch, Ergebnis) und beschriftet die Lücken der Zeitleiste mit den Nachbarjahren.</div></div>${prefSwitchHtml('screenReader')}</div>
     <div class="setting-row"><div><div class="label">🔊 Eingebaute Sprachausgabe</div><div class="hint">⚠️ Funktioniert noch nicht zu 100 %. Das Spiel liest Ansagen und fokussierte Knöpfe selbst vor (Taste Tab am PC), auch wenn kein Screenreader läuft. Schalte das aus, wenn du TalkBack, VoiceOver oder NVDA benutzt, sonst wird doppelt gesprochen. Wirkt nur bei eingeschaltetem Screenreader-Modus. Auf manchen Geräten fehlt eine deutsche Stimme.</div></div>${prefSwitchHtml('srSpeech')}</div>
-    ${prefs.devUnlocked ? `<div class="setting-row"><div><div class="label">🛠 Spotify-Player in der Liedliste zeigen</div><div class="hint">Blendet in der Liedliste unten rechts den Spotify-Player ein, sobald du ein Lied abspielst. So siehst du den genauen Titel der Fassung (z. B. „Remastered“). Nur für dich, wird nicht weitergegeben.</div></div>${prefSwitchHtml('devPlayer')}</div>` : ``}
+    ${prefs.devUnlocked ? `<div class="setting-row"><div><div class="label">🛠 Spotify-Player in der Liedliste zeigen</div><div class="hint">Blendet in der Liedliste unten rechts den Spotify-Player ein, sobald du ein Lied abspielst. So siehst du den genauen Titel der Fassung (z. B. „Remastered“). Nur für dich, wird nicht weitergegeben.</div></div>${prefSwitchHtml('devPlayer')}</div>${prefs.devPlayer ? devPlayerWhereHtml() : ``}</div>` : ``}
     
     ${prefs.relayOnly ? `<div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:6px;">
       <input class="pl-search" placeholder="TURN-Adresse, z. B. turn:server.example:3478" value="${esc(prefs.turnUrl || "")}" oninput="prefs.turnUrl=this.value; savePrefs()" style="flex:none;width:280px;max-width:100%;">
@@ -8062,10 +8062,32 @@ function plFilterRender(){
 function plSecret(v){
   if(String(v).replace(/[\s,.;:-]/g, "") === "123789456" && !prefs.devUnlocked){ prefs.devUnlocked = true; savePrefs(); }
 }
+const DEVPLAYER_SCREENS = [
+  ["playlist", "Liedliste"],
+  ["game", "Spielrunde (Zeitleiste)"],
+  ["quickplay", "Schnellspiel"],
+  ["party", "Party-Modus"],
+];
+function devPlayerWhere(){
+  if(!Array.isArray(prefs.devPlayerScreens)) prefs.devPlayerScreens = ["playlist"];
+  return prefs.devPlayerScreens;
+}
+function devPlayerWhereToggle(key){
+  const list = devPlayerWhere(); const i = list.indexOf(key);
+  if(i >= 0) list.splice(i, 1); else list.push(key);
+  savePrefs(); devPlayerApply(); try{ render(); }catch(e){}
+}
+function devPlayerWhereHtml(){
+  const list = devPlayerWhere();
+  return `<div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:6px;padding-left:18px;">
+    <div class="hint" style="margin:0;">Wo der Player eingeblendet wird, wenn gerade ein Lied läuft:</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">${DEVPLAYER_SCREENS.map(([key, label]) => `<button class="chip ${list.includes(key) ? "on" : ""}" onclick="devPlayerWhereToggle('${key}')">${esc(label)}</button>`).join("")}</div>
+  </div>`;
+}
 function devPlayerApply(){
   const host = document.getElementById("spotify-embed-host"); if(!host) return;
   if(host.dataset.orig === undefined) host.dataset.orig = host.getAttribute("style") || "";
-  const on = !!(prefs.devUnlocked && prefs.devPlayer && state.screen === "playlist");
+  const on = !!(prefs.devUnlocked && prefs.devPlayer && devPlayerWhere().includes(state.screen));
   host.setAttribute("style", on ? "position:fixed !important;right:12px !important;bottom:12px !important;width:320px !important;height:92px !important;overflow:hidden !important;z-index:70 !important;background:var(--panel);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.45);" : host.dataset.orig);
 }
 function plStop(silent){ clearTimeout(PL.tm); const was = PL.playing; PL.playing = null; if(was){ try{ pauseSpotifyPlayback(); }catch(e){} } if(!silent) plUpdate(); }
