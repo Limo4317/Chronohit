@@ -4882,7 +4882,7 @@ function renderSettings(){
     ${sub === 'sound' ? renderSoundCard() : ``}
     ${sub === 'profile' ? renderProfileCard() : ``}
     ${sub === 'diag' ? renderDiagCard() : ``}
-    ${sub === 'experimental' ? renderExperimentalCard() : ``}
+    ${sub === 'experimental' ? renderExperimentalCard() + audioOutHtml() : ``}
 
     <div class="menu-actions">
       ${sub ? (sub === "diag" && state.diagFrom === "join" ? `<button class="btn-ghost" onclick="diagLeave()">← Zurück zu Spiel beitreten</button>` : `<button class="btn-ghost" onclick="state.settingsSub=SUB_PARENT[state.settingsSub]||null; render(); window.scrollTo(0, 0)">← Zurück</button>`) : `<button class="btn-ghost" onclick="backToMenuInstant()">← Zurück zum Hauptmenü</button>`}
@@ -5268,7 +5268,62 @@ function diagHtml(){
     <div style="margin-top:10px;">${DIAG.rows.map(r => `<div style="padding:6px 0;border-top:1px solid var(--line);">${r.ok === 1 ? "✅" : r.ok === 2 ? "⚠️" : "❌"} <b>${esc(r.label)}</b><br><span style="color:var(--muted);font-size:calc(13px * var(--font-scale));">${esc(r.detail)}</span></div>`).join("")}</div>`;
 }
 function diagUpdate(){ const el = document.getElementById("diag-box"); if(el) el.innerHTML = diagHtml(); }
-function renderDiagCard(){ return `<div class="menu-card"><h3>Verbindungsdiagnose</h3><p style="margin:6px 0 10px;">Prüft, ob Online-Spiele, Sprachchat, Kopieren und Wiedergabe bei dir funktionieren. Es werden keine IP-Adressen angezeigt oder gespeichert.</p><div id="diag-box">${diagHtml()}</div></div>`; }
+/* ---------- Testton (spielt, solange der Knopf gehalten wird) ---------- */
+let TT = null;
+function ttStart(){
+  if(TT) return;
+  const ctx = sfxCtx(); if(!ctx){ showInfoDialog("Testton", "Dieser Browser unterstützt keine Tonausgabe über Web Audio."); return; }
+  const out = ctx.createGain(); out.gain.value = 0.5; out.connect(ctx.destination);
+  const note = (f, t, dur, vol, type) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type || "sine"; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05);
+  };
+  const chords = [[261.6,329.6,392],[220,261.6,329.6],[174.6,220,261.6],[196,246.9,293.7]];
+  let step = 0, next = ctx.currentTime + 0.05;
+  const tick = () => {
+    while(next < ctx.currentTime + 0.3){
+      const c = chords[Math.floor(step / 4) % chords.length];
+      if(step % 4 === 0) c.forEach(f => note(f, next, 1.5, 0.12, "triangle"));
+      note(c[step % 3] * 2, next, 0.35, 0.16);
+      if(step % 2 === 0) note(110, next, 0.18, 0.3);
+      step++; next += 0.4;
+    }
+  };
+  tick(); TT = { out, timer: setInterval(tick, 100) };
+}
+function ttStop(){
+  if(!TT) return; const t = TT; TT = null; clearInterval(t.timer);
+  try{ t.out.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.05); setTimeout(() => t.out.disconnect(), 400); }catch(e){}
+}
+["pointerup","pointercancel","blur"].forEach(n => window.addEventListener(n, ttStop));
+document.addEventListener("visibilitychange", () => { if(document.hidden) ttStop(); });
+function testToneHtml(){
+  return `<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px;"><b>Testton</b><p style="margin:4px 0 8px;color:var(--muted);">Gedrückt halten, solange der Ton spielen soll. Die Lautstärke ist unabhängig von den Effekt-Einstellungen.</p><button class="btn-primary" style="user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;" onpointerdown="ttStart()" onpointerleave="ttStop()" onkeydown="if((event.key===' '||event.key==='Enter')&&!event.repeat){event.preventDefault();ttStart()}" onkeyup="ttStop()" oncontextmenu="return false">🔊 Testton halten</button></div>`;
+}
+/* ---------- Ausgabegerät (experimentell) ---------- */
+function audioOutSupported(){ const AC = window.AudioContext || window.webkitAudioContext; return !!(AC && AC.prototype.setSinkId && navigator.mediaDevices); }
+function applyAudioOut(){
+  const id = prefs.audioOut || "";
+  try{ if(audioCtx && audioCtx.setSinkId) audioCtx.setSinkId(id).catch(() => {}); }catch(e){}
+  try{ Object.values(VC.audio).forEach(a => { if(a.setSinkId) a.setSinkId(id).catch(() => {}); }); }catch(e){}
+}
+async function audioOutList(ask){
+  const sel = document.getElementById("audio-out"); if(!sel) return;
+  try{
+    if(ask){ const s = await navigator.mediaDevices.getUserMedia({ audio:true }); s.getTracks().forEach(t => t.stop()); }
+    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audiooutput" && d.deviceId && d.deviceId !== "default");
+    sel.innerHTML = `<option value="">Standardgerät</option>` + list.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || "Ausgabegerät " + (i + 1))}</option>`).join("");
+    sel.value = list.some(d => d.deviceId === prefs.audioOut) ? prefs.audioOut : "";
+  }catch(e){ showInfoDialog("Ausgabegerät", "Die Geräteliste konnte nicht geladen werden. Dafür muss der Browser den Zugriff auf das Mikrofon erlauben."); }
+}
+function setAudioOut(id){ prefs.audioOut = id; savePrefs(); sfxCtx(); applyAudioOut(); }
+function audioOutHtml(){
+  if(!audioOutSupported()) return `<div class="menu-card" style="margin-top:12px;"><h3>Ausgabegerät</h3><p style="color:var(--muted);">Dieser Browser kann das Ausgabegerät nicht umstellen (zum Beispiel Safari, iPad und Firefox). Stelle es in den Geräteeinstellungen um.</p></div>`;
+  setTimeout(() => audioOutList(false), 0);
+  return `<div class="menu-card" style="margin-top:12px;"><h3>Ausgabegerät</h3><p style="color:var(--muted);margin-bottom:8px;">Gilt für Effekte, Testton und Sprachchat, nicht für die Musik aus Spotify.</p><select id="audio-out" class="dropdown" aria-label="Ausgabegerät" onchange="setAudioOut(this.value)"><option value="">Standardgerät</option></select> <button class="btn-ghost" onclick="audioOutList(true)">Geräte suchen</button></div>`;
+}
+function renderDiagCard(){ return `<div class="menu-card"><h3>Verbindungsdiagnose</h3><p style="margin:6px 0 10px;">Prüft, ob Online-Spiele, Sprachchat, Kopieren und Wiedergabe bei dir funktionieren. Es werden keine IP-Adressen angezeigt oder gespeichert.</p><div id="diag-box">${diagHtml()}</div>${testToneHtml()}</div>`; }
 /* ============ SPRACHCHAT (experimentell) ============ */
 const VC = { stream:null, on:false, muted:false, calls:{}, audio:{}, ids:[] };
 const VC_ID = /^chg-[0-9a-f]{24}$/;
@@ -5308,7 +5363,7 @@ function vcAttach(id, call){
   VC.calls[id] = call;
   call.on("stream", st => {
     let a = VC.audio[id];
-    if(!a){ a = document.createElement("audio"); a.autoplay = true; a.setAttribute("playsinline", ""); document.body.appendChild(a); VC.audio[id] = a; }
+    if(!a){ a = document.createElement("audio"); a.autoplay = true; a.setAttribute("playsinline", ""); document.body.appendChild(a); VC.audio[id] = a; if(prefs.audioOut && a.setSinkId) a.setSinkId(prefs.audioOut).catch(() => {}); }
     a.srcObject = st; const pr = a.play && a.play(); if(pr && pr.catch) pr.catch(() => {});
   });
   call.on("close", () => vcDrop(id, call)); call.on("error", () => vcDrop(id, call));
@@ -6457,11 +6512,7 @@ function codeBadge(id, c){
 }
 function codeBadgeSwap(old, id, c){ const A = achLoad(); A.f = A.f.map(x => x === old ? id : x); achSave(A); try{ achAnnounce(); }catch(e){} cmClose("code-badge"); if(c) codeDetailOpen(c); if(state.screen === "achievements") render(); }
 function todoOpen(){
-  cmOpen("todo-ch", `<h3>To-Do-Liste</h3><p style="color:var(--muted);">Wie möchtest du die To-Do-Liste öffnen?</p><div class="menu-actions"><button class="btn-primary" onclick="window.open('https://limo4317.github.io/TPC2Do/#/view/36ef0171-b1cd-4aad-9350-dfb51ad75dc5','_blank','noopener');cmClose('todo-ch')">Im neuen Tab öffnen</button><button class="btn-ghost" onclick="todoEmbed()">In der App anzeigen</button></div>`);
-}
-function todoEmbed(){
-  cmClose("todo-ch");
-  cmOpen("todo-embed", `<iframe src="https://limo4317.github.io/TPC2Do/#/embed/36ef0171-b1cd-4aad-9350-dfb51ad75dc5" width="100%" height="480" style="border:1px solid var(--line);border-radius:8px" loading="lazy" title="To-Do-Liste"></iframe>`);
+  cmOpen("todo-embed", `<h3>To-Do-Liste</h3><iframe src="https://limo4317.github.io/TPC2Do/#/embed/36ef0171-b1cd-4aad-9350-dfb51ad75dc5" width="100%" height="480" style="border:1px solid var(--line);border-radius:8px;max-height:60vh" title="To-Do-Liste"></iframe><a class="btn-ghost" style="display:block;text-align:center;text-decoration:none;margin-top:10px;" href="https://limo4317.github.io/TPC2Do/#/view/36ef0171-b1cd-4aad-9350-dfb51ad75dc5" target="_blank" rel="noopener">Externen Link öffnen ↗</a>`);
 }
 function cmClose(id){ const el = document.getElementById(id); if(el) el.remove(); }
 function cmOpen(id, html){
@@ -10898,6 +10949,7 @@ function sfxCtx(){
       const AC = window.AudioContext || window.webkitAudioContext;
       if(!AC) return null;
       audioCtx = new AC();
+      if(prefs.audioOut) applyAudioOut();
     }
     if(audioCtx.state === "suspended") audioCtx.resume();
     return audioCtx;
