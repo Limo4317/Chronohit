@@ -4882,7 +4882,7 @@ function renderSettings(){
     ${sub === 'sound' ? renderSoundCard() : ``}
     ${sub === 'profile' ? renderProfileCard() : ``}
     ${sub === 'diag' ? renderDiagCard() : ``}
-    ${sub === 'experimental' ? renderExperimentalCard() + audioOutHtml() : ``}
+    ${sub === 'experimental' ? renderExperimentalCard() + audioOutHtml() + cloudHtml() : ``}
 
     <div class="menu-actions">
       ${sub ? (sub === "diag" && state.diagFrom === "join" ? `<button class="btn-ghost" onclick="diagLeave()">← Zurück zu Spiel beitreten</button>` : `<button class="btn-ghost" onclick="state.settingsSub=SUB_PARENT[state.settingsSub]||null; render(); window.scrollTo(0, 0)">← Zurück</button>`) : `<button class="btn-ghost" onclick="backToMenuInstant()">← Zurück zum Hauptmenü</button>`}
@@ -5322,6 +5322,67 @@ function audioOutHtml(){
   if(!audioOutSupported()) return `<div class="menu-card" style="margin-top:12px;"><h3>Ausgabegerät</h3><p style="color:var(--muted);">Dieser Browser kann das Ausgabegerät nicht umstellen (zum Beispiel Safari, iPad und Firefox). Stelle es in den Geräteeinstellungen um.</p></div>`;
   setTimeout(() => audioOutList(false), 0);
   return `<div class="menu-card" style="margin-top:12px;"><h3>Ausgabegerät</h3><p style="color:var(--muted);margin-bottom:8px;">Gilt für Effekte, Testton und Sprachchat, nicht für die Musik aus Spotify.</p><select id="audio-out" class="dropdown" aria-label="Ausgabegerät" onchange="setAudioOut(this.value)"><option value="">Standardgerät</option></select> <button class="btn-ghost" onclick="audioOutList(true)">Geräte suchen</button></div>`;
+}
+/* ---------- Cloud-Synchronisation (experimentell, Supabase) ---------- */
+const CLOUD_KEY = "chronohit_cloud";
+const cloudDraft = { email:"", pass:"" };
+function cloudCfg(){ try{ return JSON.parse(localStorage.getItem(CLOUD_KEY) || "{}") || {}; }catch(e){ return {}; } }
+function cloudStore(patch){ try{ localStorage.setItem(CLOUD_KEY, JSON.stringify({ ...cloudCfg(), ...patch })); }catch(e){} }
+async function cloudReq(path, opt = {}){
+  const c = cloudCfg();
+  if(!/^https:\/\//.test(c.url || "") || !c.key) throw new Error("Bitte zuerst Projekt-URL und öffentlichen Schlüssel eintragen.");
+  const res = await fetch(c.url.replace(/\/+$/, "") + path, { ...opt, headers:{ apikey:c.key, "Content-Type":"application/json", ...(opt.token ? { Authorization:"Bearer " + opt.token } : {}), ...(opt.headers || {}) } });
+  const txt = await res.text(); let data = null; try{ data = txt ? JSON.parse(txt) : null; }catch(e){}
+  if(!res.ok) throw new Error((data && (data.msg || data.message || data.error_description)) || "Fehler " + res.status);
+  return data;
+}
+function cloudSetSession(d){ cloudStore({ session:{ access:d.access_token, refresh:d.refresh_token, until:Date.now() + (d.expires_in - 60) * 1000, id:d.user.id, email:d.user.email } }); }
+async function cloudToken(){
+  const s = cloudCfg().session; if(!s) throw new Error("Bitte melde dich zuerst an.");
+  if(Date.now() < s.until) return s.access;
+  const d = await cloudReq("/auth/v1/token?grant_type=refresh_token", { method:"POST", body:JSON.stringify({ refresh_token:s.refresh }) });
+  cloudSetSession(d); return d.access_token;
+}
+async function cloudRun(fn){ try{ await fn(); }catch(e){ showInfoDialog("Cloud-Synchronisation", esc(e.message || String(e))); } }
+function cloudAuth(isNew){ cloudRun(async () => {
+  const d = await cloudReq(isNew ? "/auth/v1/signup" : "/auth/v1/token?grant_type=password", { method:"POST", body:JSON.stringify({ email:cloudDraft.email.trim(), password:cloudDraft.pass }) });
+  if(!d.access_token){ showInfoDialog("Cloud-Synchronisation", "Konto angelegt. Bestätige die E-Mail und melde dich dann an."); return; }
+  cloudSetSession(d); cloudDraft.pass = ""; render();
+}); }
+function cloudLogout(){ cloudStore({ session:null }); render(); }
+function cloudCollect(){
+  const out = {};
+  for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(/^(chronohit|jahrgang)_/.test(k) && k !== CLOUD_KEY) out[k] = localStorage.getItem(k); }
+  try{ const p = JSON.parse(out.chronohit_prefs); delete p.turnUser; delete p.turnPass; delete p.turnCred; out.chronohit_prefs = JSON.stringify(p); }catch(e){}
+  return out;
+}
+function cloudUpload(){ cloudRun(async () => {
+  const token = await cloudToken();
+  await cloudReq("/rest/v1/chronohit_saves?on_conflict=user_id", { method:"POST", token, headers:{ Prefer:"resolution=merge-duplicates" }, body:JSON.stringify({ user_id:cloudCfg().session.id, data:cloudCollect(), updated_at:new Date().toISOString() }) });
+  showInfoDialog("Cloud-Synchronisation", "Der Spielstand wurde hochgeladen.");
+}); }
+let cloudPending = null;
+function cloudDownload(){ cloudRun(async () => {
+  const token = await cloudToken();
+  const rows = await cloudReq("/rest/v1/chronohit_saves?select=data,updated_at", { token });
+  if(!rows || !rows.length) throw new Error("In der Cloud liegt noch kein Spielstand.");
+  cloudPending = rows[0].data;
+  cmOpen("cloud-confirm", `<h3>Spielstand ersetzen?</h3><p>Der Stand auf diesem Gerät wird durch den Stand vom ${esc(new Date(rows[0].updated_at).toLocaleString("de-DE"))} ersetzt.</p><button class="btn-ghost" onclick="cloudApply()">Ersetzen und neu laden</button>`);
+}); }
+function cloudApply(){
+  const data = cloudPending; if(!data) return;
+  Object.keys(cloudCollect()).forEach(k => localStorage.removeItem(k));
+  Object.entries(data).forEach(([k, v]) => { if(/^(chronohit|jahrgang)_/.test(k) && k !== CLOUD_KEY) localStorage.setItem(k, v); });
+  Storage.prototype.setItem = function(){};   // damit beim Neuladen nichts den geladenen Stand überschreibt
+  location.reload();
+}
+function cloudHtml(){
+  const c = cloudCfg(), s = c.session;
+  const inp = (ph, val, on, type) => `<input class="pl-search" type="${type || "text"}" placeholder="${ph}" value="${esc(val || "")}" oninput="${on}" style="display:block;width:100%;max-width:360px;margin-bottom:6px;">`;
+  return `<div class="menu-card" style="margin-top:12px;"><h3>Cloud-Synchronisation</h3><p style="color:var(--muted);margin-bottom:8px;">Experimentell. Lädt deinen Spielstand in dein eigenes Supabase-Projekt hoch oder von dort herunter. Nichts passiert automatisch.</p>
+    ${s ? `<p>Angemeldet als <b translate="no">${esc(s.email)}</b></p><button class="btn-primary" onclick="cloudUpload()">Hochladen</button> <button class="btn-ghost" onclick="cloudDownload()">Herunterladen</button> <button class="btn-ghost" onclick="cloudLogout()">Abmelden</button>`
+    : inp("Projekt-URL (https://….supabase.co)", c.url, "cloudStore({url:this.value.trim()})") + inp("Öffentlicher Schlüssel (anon / publishable)", c.key, "cloudStore({key:this.value.trim()})") + inp("E-Mail", cloudDraft.email, "cloudDraft.email=this.value", "email") + inp("Passwort", cloudDraft.pass, "cloudDraft.pass=this.value", "password") + `<button class="btn-primary" onclick="cloudAuth(false)">Anmelden</button> <button class="btn-ghost" onclick="cloudAuth(true)">Konto anlegen</button>`}
+  </div>`;
 }
 function renderDiagCard(){ return `<div class="menu-card"><h3>Verbindungsdiagnose</h3><p style="margin:6px 0 10px;">Prüft, ob Online-Spiele, Sprachchat, Kopieren und Wiedergabe bei dir funktionieren. Es werden keine IP-Adressen angezeigt oder gespeichert.</p><div id="diag-box">${diagHtml()}</div>${testToneHtml()}</div>`; }
 /* ============ SPRACHCHAT (experimentell) ============ */
@@ -6408,6 +6469,7 @@ ACH_DEFS.push({ id:"pkg1", cat:"collect", tier:1, icon:"💿", name:"Eigenpressu
 { id:"info50", cat:"collect", tier:2, icon:"🧠", name:"Wandelndes Musiklexikon", desc:"Die Infos zu 50 verschiedenen Liedern ansehen." },
 { id:"emo1", cat:"collect", tier:1, icon:"🥳", name:"Stimmungsmacher", desc:"Im Party-Modus eine Reaktion senden." });
 ACH_DEFS.push({ id:"xmas26", cat:"collect", tier:2, icon:"🎄", name:"Frohes Fest", desc:"Den Weihnachtscode einlösen." });
+ACH_DEFS.push({ id:"newyear", cat:"collect", tier:2, icon:"🎆", name:"Guten Rutsch", desc:"Den Silvester-Code einlösen." });
 ACH_DEFS.push({ id:"halloween", cat:"collect", tier:2, icon:"🎃", name:"Süßes oder Saures", desc:"Den Halloween-Code einlösen." }, { id:"easter", cat:"collect", tier:2, icon:"🐣", name:"Ostereiersuche", desc:"Den Oster-Code einlösen." });
 const ACH_BY = {}; ACH_DEFS.forEach(d => { ACH_BY[d.id] = d; });
 function achLv(){ try{ return xpLevel(xpLoad().xp || 0).lv; }catch(e){ return 0; } }
@@ -6468,6 +6530,14 @@ const CODES = {   // Schlüssel = Code in GROSSBUCHSTABEN ohne Sonderzeichen. pi
   THEPIPRACORPORATION: { ach:"tpc", once:true },
 };
 function easterDate(y){ const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mo = Math.floor((h + l - 7 * m + 114) / 31), da = (h + l - 7 * m + 114) % 31 + 1; return new Date(y, mo - 1, da); }
+function newYearCode(raw){   // HAPPYNEWYEAR + neues Jahr, gültig 27.12. bis 2.1.
+  const m = /^HAPPYNEWYEAR(\d{4})$/.exec(raw); if(!m) return null;
+  const n = new Date(), mo = n.getMonth(), d = n.getDate();
+  const year = (mo === 11 && d >= 27) ? n.getFullYear() + 1 : (mo === 0 && d <= 2) ? n.getFullYear() : 0;
+  if(+m[1] < (year || n.getFullYear() + 1)) return { msg:"Dieser Code ist abgelaufen." };
+  if(!year || +m[1] !== year) return { msg:"Dieser Code gilt gerade nicht." };
+  return { picks:365, ach:"newyear", once:true };
+}
 function seasonCode(raw){   // Jahrescodes: Name + Jahreszahl, nur im jeweiligen Zeitfenster des laufenden Jahres gültig
   const m = /^(MERRYXMAS|HAPPYHALLOWEEN|HAPPYEASTER)(\d{4})$/.exec(raw); if(!m) return null;
   const now = new Date(), Y = now.getFullYear(), t = new Date(Y, now.getMonth(), now.getDate()), e = easterDate(Y), day = n => 86400000 * n;
@@ -6480,7 +6550,7 @@ function seasonCode(raw){   // Jahrescodes: Name + Jahreszahl, nur im jeweiligen
 function codeRedeem(){
   const inp = document.getElementById("code-in"), raw = ((inp && inp.value) || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
   if(!raw) return toast("Bitte gib einen Code ein.");
-  const def = CODES[raw] || seasonCode(raw); if(!def) return toast("Dieser Code ist ungültig.");
+  const def = CODES[raw] || newYearCode(raw) || seasonCode(raw); if(!def) return toast("Dieser Code ist ungültig.");
   if(def.msg) return toast(def.msg);
   const E = ecoLoad(); E.codes = E.codes || {};
   if(def.once && E.codes[raw]) return toast("Diesen Code hast du schon eingelöst.");
@@ -6492,7 +6562,7 @@ function codeRedeem(){
   render(); codeDetailOpen(raw);
 }
 function codeRewardText(raw){
-  const m = /^(MERRYXMAS|HAPPYHALLOWEEN|HAPPYEASTER)\d{4}$/.exec(raw), def = CODES[raw] || (m && { picks:{ MERRYXMAS:240, HAPPYHALLOWEEN:310, HAPPYEASTER:500 }[m[1]], ach:{ MERRYXMAS:"xmas26", HAPPYHALLOWEEN:"halloween", HAPPYEASTER:"easter" }[m[1]] });
+  const m = /^(MERRYXMAS|HAPPYHALLOWEEN|HAPPYEASTER)\d{4}$/.exec(raw), def = CODES[raw] || (/^HAPPYNEWYEAR\d{4}$/.test(raw) ? { picks:365, ach:"newyear" } : null) || (m && { picks:{ MERRYXMAS:240, HAPPYHALLOWEEN:310, HAPPYEASTER:500 }[m[1]], ach:{ MERRYXMAS:"xmas26", HAPPYHALLOWEEN:"halloween", HAPPYEASTER:"easter" }[m[1]] });
   if(!def) return "–";
   const fix = h => h.replace(/onclick="(rwSelect|vdSelect)\(([^"]*)\)"/g, `onclick="$1($2);codeDetailOpen('${raw}')"`), out = [];
   if(def.picks) out.push(`<div style="margin:6px 0;">${ECO.icon} <b>${def.picks}</b> <span>${esc(ECO.name)}</span></div>`);
@@ -6590,6 +6660,7 @@ const VINYL_DEFS = [
   { id:"halloween", name:"Gruselplatte", ach:"halloween", g:["#1b1024","#0e0816"], over:"radial-gradient(circle at 70% 28%,#f2d98a 0 7%,#0000 8%),radial-gradient(circle closest-side,#0000 0 84%,#ff7a00 85% 92%,#0000 93%)", label:"#ff7a00", ink:"#1b1024" },
   { id:"easter", name:"Osterplatte", ach:"easter", g:["#cfe9d4","#a9d5b6"], over:"radial-gradient(circle at 25% 30%,#fff 0 3%,#0000 4%),radial-gradient(circle at 72% 70%,#f7b6d2 0 4%,#0000 5%),radial-gradient(circle at 70% 25%,#f6e58d 0 3%,#0000 4%)", label:"#f7b6d2", ink:"#3a2a3f" },
   { id:"xmas", name:"Weihnachtsplatte", ach:"xmas26", g:["#0f4a2c","#0a3520"], over:"radial-gradient(circle at 22% 30%,#fff 0 2%,#0000 3%),radial-gradient(circle at 78% 24%,#fff 0 1.5%,#0000 2.5%),radial-gradient(circle at 70% 80%,#fff 0 2%,#0000 3%),radial-gradient(circle closest-side,#0000 0 84%,#f2c94c 85% 88%,#c1272d 89% 95%,#0000 96%)", label:"#c1272d", ink:"#fff" },
+  { id:"silvester", name:"Silvester-Platte", ach:"newyear", g:["#171a3a","#05061a"], over:"radial-gradient(circle at 25% 28%,#ffd24a 0 2.5%,#0000 3.5%),radial-gradient(circle at 76% 34%,#ff6bd0 0 2%,#0000 3%),radial-gradient(circle at 62% 78%,#6be0ff 0 2%,#0000 3%),radial-gradient(circle at 24% 72%,#ffd24a 0 1.5%,#0000 2.5%)", label:"#ffd24a", ink:"#14122a" },
   { id:"classic", name:"Klassisch", price:0 },
   { id:"cherry", name:"Kirschrot", price:60, g:["#5a1420","#45101a"], label:"#e24a5b", ink:"#fff" },
   { id:"ocean", name:"Ozean", price:60, g:["#124a6b","#0d3a55"], label:"#4cc3f0", ink:"#06283a" },
@@ -7136,6 +7207,7 @@ const CF_STYLES = [
   { id:"disco", name:"Disco-Funkeln", price:300, glyphs:["✦", "●", "◆", "★"], pal:["#ff4fd8", "#4fd8ff", "#ffd84f", "#ffffff"] },
   { id:"bubbles", name:"Seifenblasen", price:450, glyphs:["○", "◯", "◌"], pal:["#8fd3ff", "#c6b8ff", "#b8ffe6", "#ffffff"] },
   { id:"xmas", name:"Weihnachtszauber", ach:"xmas26", glyphs:["❄", "🎄", "★", "🎁"], pal:["#c1272d", "#1e7a46", "#f2c94c", "#ffffff"] },
+  { id:"silvester", name:"Silvester-Konfetti", ach:"newyear", glyphs:["🎆", "🥂", "✨", "🎉"], pal:["#ffd24a", "#ff6bd0", "#6be0ff", "#ffffff"] },
   { id:"halloween", name:"Gruselnacht", ach:"halloween", glyphs:["🎃", "🦇", "👻", "🕸"], pal:["#ff7a00", "#7a3cff", "#f2d98a", "#ffffff"] },
   { id:"easter", name:"Frühlingsfest", ach:"easter", glyphs:["🥚", "🐣", "🌷", "🐰"], pal:["#f7b6d2", "#b9e3c6", "#f6e58d", "#cfc3f5"] },
   { id:"notes", name:"Noten", glyphs:["♪", "♫", "♬", "♩"], ach:"guess25" },
@@ -7155,6 +7227,7 @@ const CB_STYLES = [
   { id:"foil", name:"Goldfolie", ach:"songs500", css:"background:linear-gradient(135deg,#8a6616,#ffe08a 30%,#b8892b 55%,#fff3b0 75%,#8a6616);border:1px solid #8a6616;", q:"#4a3508" },
   { id:"neon", name:"Neon-Gitter", ach:"online1", css:"background:repeating-linear-gradient(0deg,#19f0ff44 0 1px,#0000 1px 12px),repeating-linear-gradient(90deg,#19f0ff44 0 1px,#0000 1px 12px),#04141a;border:1px solid #19f0ff;box-shadow:0 0 12px #19f0ff88;", q:"#19f0ff" },
   { id:"xmas", name:"Geschenkpapier", ach:"xmas26", css:"background:linear-gradient(90deg,#0000 44%,#f2c94c 44% 56%,#0000 56%),linear-gradient(0deg,#0000 46%,#f2c94c 46% 54%,#0000 54%),radial-gradient(#ffffff99 1.5px,#0000 2px) 0 0/14px 14px,#a61e25;border:1px solid #f2c94c;", q:"#fff" },
+  { id:"silvester", name:"Feuerwerk", ach:"newyear", css:"background:radial-gradient(circle at 30% 30%,#ffd24a 0 3px,#0000 4px),radial-gradient(circle at 70% 60%,#ff6bd0 0 3px,#0000 4px),radial-gradient(#ffffffaa 1px,#0000 2px) 0 0/13px 13px,#0a0c1f;border:1px solid #ffd24a;", q:"#ffd24a" },
   { id:"halloween", name:"Kürbisnacht", ach:"halloween", css:"background:radial-gradient(circle at 50% 48%,#ff7a0066 0 22%,#0000 23%),#1b1024;border:1px solid #ff7a00;", q:"#ff7a00" },
   { id:"easter", name:"Ostergras", ach:"easter", css:"background:radial-gradient(#ffffffaa 2px,#0000 3px) 0 0/16px 16px,linear-gradient(135deg,#f7b6d2,#b9e3c6);border:1px solid #fff;", q:"#fff" },
   { id:"grooves", name:"Rillen", price:300, css:"background:repeating-radial-gradient(circle at 50% 50%,#1a1a1a 0 3px,#2a2a2a 3px 6px);border:1px solid #666;", q:"#bbb" },
@@ -13161,6 +13234,7 @@ function i18nApply(){
     document.documentElement.lang = "de"; if(I18N.title != null) document.title = I18N.title;
   }
 }
+Object.entries({"Guten Rutsch": ["Happy New Year", "Bonne année", "Feliz Año Nuevo", "Buon anno"], "Den Silvester-Code einlösen.": ["Redeem the New Year code.", "Utiliser le code du Nouvel An.", "Canjea el código de Año Nuevo.", "Riscatta il codice di Capodanno."], "Silvester-Platte": ["New Year record", "Disque du Nouvel An", "Disco de Año Nuevo", "Disco di Capodanno"], "Silvester-Konfetti": ["New Year confetti", "Confettis du Nouvel An", "Confeti de Año Nuevo", "Coriandoli di Capodanno"], "Feuerwerk": ["Fireworks", "Feu d’artifice", "Fuegos artificiales", "Fuochi d’artificio"], "Cloud-Synchronisation": ["Cloud sync", "Synchronisation cloud", "Sincronización en la nube", "Sincronizzazione cloud"], "Anmelden": ["Sign in", "Se connecter", "Iniciar sesión", "Accedi"], "Konto anlegen": ["Create account", "Créer un compte", "Crear cuenta", "Crea account"], "Hochladen": ["Upload", "Envoyer", "Subir", "Carica"], "Herunterladen": ["Download", "Télécharger", "Descargar", "Scarica"], "Abmelden": ["Sign out", "Se déconnecter", "Cerrar sesión", "Esci"]}).forEach(([k, v]) => [I18N_EN, I18N_FR, I18N_ES, I18N_IT].forEach((m, i) => { if(!m[k]) m[k] = v[i]; }));
 function i18nSetLang(l){ prefs.uiLang = (l === "en" || l === "fr" || l === "es" || l === "it") ? l : "de"; savePrefs(); i18nApply(); try{ render(); }catch(e){} try{ todoSyncLang(); }catch(e){} }
 const LANG_FLAGS = {"de": "<rect width=\"30\" height=\"7\" fill=\"#000\"/><rect y=\"7\" width=\"30\" height=\"6.5\" fill=\"#d00\"/><rect y=\"13.5\" width=\"30\" height=\"6.5\" fill=\"#ffce00\"/>", "en": "<rect width=\"30\" height=\"20\" fill=\"#012169\"/><path d=\"M0 0L30 20M30 0L0 20\" stroke=\"#fff\" stroke-width=\"4\"/><path d=\"M0 0L30 20M30 0L0 20\" stroke=\"#c8102e\" stroke-width=\"1.6\"/><path d=\"M15 0V20M0 10H30\" stroke=\"#fff\" stroke-width=\"6\"/><path d=\"M15 0V20M0 10H30\" stroke=\"#c8102e\" stroke-width=\"3.4\"/>", "fr": "<rect width=\"10\" height=\"20\" fill=\"#0055a4\"/><rect x=\"10\" width=\"10\" height=\"20\" fill=\"#fff\"/><rect x=\"20\" width=\"10\" height=\"20\" fill=\"#ef4135\"/>", "es": "<rect width=\"30\" height=\"20\" fill=\"#aa151b\"/><rect y=\"5\" width=\"30\" height=\"10\" fill=\"#f1bf00\"/>", "it": "<rect width=\"10\" height=\"20\" fill=\"#009246\"/><rect x=\"10\" width=\"10\" height=\"20\" fill=\"#fff\"/><rect x=\"20\" width=\"10\" height=\"20\" fill=\"#ce2b37\"/>"};
 function langFlagHtml(k){ return `<svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false">${LANG_FLAGS[k] || ""}</svg>`; }
