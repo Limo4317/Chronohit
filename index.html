@@ -5325,65 +5325,121 @@ function audioOutHtml(){
 }
 /* ---------- Cloud-Synchronisation (experimentell, Supabase) ---------- */
 const CLOUD_KEY = "chronohit_cloud";
-const cloudDraft = { email:"", pass:"" };
+const CLOUD_URL = "https://mqthpethvosrnaztepwv.supabase.co";
+const CLOUD_PUBLIC = "sb_publishable_E3h_rWqK_6ghKqWobHZRwA_N1C5glKu";   // öffentlicher Schlüssel, darf im Code stehen
+let cloudDraftKey = "", cloudBusy = false, cloudStatus = "";
 function cloudCfg(){ try{ return JSON.parse(localStorage.getItem(CLOUD_KEY) || "{}") || {}; }catch(e){ return {}; } }
 function cloudStore(patch){ try{ localStorage.setItem(CLOUD_KEY, JSON.stringify({ ...cloudCfg(), ...patch })); }catch(e){} }
-async function cloudReq(path, opt = {}){
-  const c = cloudCfg();
-  if(!/^https:\/\//.test(c.url || "") || !c.key) throw new Error("Bitte zuerst Projekt-URL und öffentlichen Schlüssel eintragen.");
-  const res = await fetch(c.url.replace(/\/+$/, "") + path, { ...opt, headers:{ apikey:c.key, "Content-Type":"application/json", ...(opt.token ? { Authorization:"Bearer " + opt.token } : {}), ...(opt.headers || {}) } });
+async function cloudRpc(fn, args){
+  const res = await fetch(CLOUD_URL + "/rest/v1/rpc/" + fn, { method:"POST", headers:{ apikey:CLOUD_PUBLIC, "Content-Type":"application/json" }, body:JSON.stringify(args) });
   const txt = await res.text(); let data = null; try{ data = txt ? JSON.parse(txt) : null; }catch(e){}
-  if(!res.ok) throw new Error((data && (data.msg || data.message || data.error_description)) || "Fehler " + res.status);
+  if(!res.ok) throw new Error((data && data.message) || "Fehler " + res.status);
   return data;
 }
-function cloudSetSession(d){ cloudStore({ session:{ access:d.access_token, refresh:d.refresh_token, until:Date.now() + (d.expires_in - 60) * 1000, id:d.user.id, email:d.user.email } }); }
-async function cloudToken(){
-  const s = cloudCfg().session; if(!s) throw new Error("Bitte melde dich zuerst an.");
-  if(Date.now() < s.until) return s.access;
-  const d = await cloudReq("/auth/v1/token?grant_type=refresh_token", { method:"POST", body:JSON.stringify({ refresh_token:s.refresh }) });
-  cloudSetSession(d); return d.access_token;
-}
-async function cloudRun(fn){ try{ await fn(); }catch(e){ showInfoDialog("Cloud-Synchronisation", esc(e.message || String(e))); } }
-function cloudAuth(isNew){ cloudRun(async () => {
-  const d = await cloudReq(isNew ? "/auth/v1/signup" : "/auth/v1/token?grant_type=password", { method:"POST", body:JSON.stringify({ email:cloudDraft.email.trim(), password:cloudDraft.pass }) });
-  if(!d.access_token){ showInfoDialog("Cloud-Synchronisation", "Konto angelegt. Bestätige die E-Mail und melde dich dann an."); return; }
-  cloudSetSession(d); cloudDraft.pass = ""; render();
-}); }
-function cloudLogout(){ cloudStore({ session:null }); render(); }
 function cloudCollect(){
   const out = {};
-  for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(/^(chronohit|jahrgang)_/.test(k) && k !== CLOUD_KEY) out[k] = localStorage.getItem(k); }
+  for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(/^(chronohit|jahrgang)_/.test(k) && !k.startsWith(CLOUD_KEY)) out[k] = localStorage.getItem(k); }
   try{ const p = JSON.parse(out.chronohit_prefs); delete p.turnUser; delete p.turnPass; delete p.turnCred; out.chronohit_prefs = JSON.stringify(p); }catch(e){}
   return out;
 }
-function cloudUpload(){ cloudRun(async () => {
-  const token = await cloudToken();
-  await cloudReq("/rest/v1/chronohit_saves?on_conflict=user_id", { method:"POST", token, headers:{ Prefer:"resolution=merge-duplicates" }, body:JSON.stringify({ user_id:cloudCfg().session.id, data:cloudCollect(), updated_at:new Date().toISOString() }) });
-  showInfoDialog("Cloud-Synchronisation", "Der Spielstand wurde hochgeladen.");
-}); }
-let cloudPending = null;
-function cloudDownload(){ cloudRun(async () => {
-  const token = await cloudToken();
-  const rows = await cloudReq("/rest/v1/chronohit_saves?select=data,updated_at", { token });
-  if(!rows || !rows.length) throw new Error("In der Cloud liegt noch kein Spielstand.");
-  cloudPending = rows[0].data;
-  cmOpen("cloud-confirm", `<h3>Spielstand ersetzen?</h3><p>Der Stand auf diesem Gerät wird durch den Stand vom ${esc(new Date(rows[0].updated_at).toLocaleString("de-DE"))} ersetzt.</p><button class="btn-ghost" onclick="cloudApply()">Ersetzen und neu laden</button>`);
-}); }
-function cloudApply(){
-  const data = cloudPending; if(!data) return;
-  Object.keys(cloudCollect()).forEach(k => localStorage.removeItem(k));
-  Object.entries(data).forEach(([k, v]) => { if(/^(chronohit|jahrgang)_/.test(k) && k !== CLOUD_KEY) localStorage.setItem(k, v); });
-  Storage.prototype.setItem = function(){};   // damit beim Neuladen nichts den geladenen Stand überschreibt
-  location.reload();
+const cloudParse = v => { try{ const o = JSON.parse(v); return o && typeof o === "object" ? o : undefined; }catch(e){ return undefined; } };
+// allgemein: Objekte vereinigen, Zahlen = Maximum, Listen ohne Doppelte, Datumswerte = das neuere, sonst gilt dieses Gerät
+function cloudMergeVal(a, b){
+  if(a === undefined || a === null) return b;
+  if(b === undefined || b === null) return a;
+  if(Array.isArray(a) && Array.isArray(b)){ const seen = new Set(a.map(x => JSON.stringify(x))); return a.concat(b.filter(x => !seen.has(JSON.stringify(x)))); }
+  if(typeof a === "object" && typeof b === "object"){ const o = { ...b, ...a }; Object.keys(o).forEach(k => { o[k] = cloudMergeVal(a[k], b[k]); }); return o; }
+  if(typeof a === "number" && typeof b === "number") return Math.max(a, b);
+  if(typeof a === "boolean" && typeof b === "boolean") return a || b;
+  if(typeof a === "string" && /^\d{4}-\d{2}-\d{2}/.test(a) && typeof b === "string") return a > b ? a : b;
+  return a;
 }
+function ecoItemsCost(E){
+  const it = E.items || {}, price = (list, id) => ((list.find(x => x.id === id && x.price) || {}).price || 0);
+  let sum = Object.keys((it.vinyl || {}).own || {}).reduce((s, id) => s + price(VINYL_DEFS, id), 0);
+  sum += Object.keys((it.rw || {}).own || {}).reduce((s, id) => s + price(CF_STYLES.concat(CB_STYLES), id), 0);
+  return sum;
+}
+function ecoAchSum(E){ return Object.keys(E.paid || {}).reduce((s, id) => s + (ACH_BY[id] ? ecoReward(ACH_BY[id]) : 0), 0); }
+function ecoCodeSum(E){ return Object.keys(E.codes || {}).reduce((s, raw) => s + ((codeDefOf(raw) || {}).picks || 0), 0); }
+// Plektren neu berechnen: Abzeichen + Codes + übrige Einnahmen − Käufe − übrige Ausgaben
+function cloudMergeEco(a, b){
+  const norm = E => ({ ...E, bal:E.bal || 0, earned:E.earned || 0, spent:E.spent || 0, paid:E.paid || {}, codes:E.codes || {}, items:E.items || {} });
+  a = norm(a); b = norm(b);
+  const m = cloudMergeVal(a, b);
+  const otherIn = E => Math.max(0, E.earned - ecoAchSum(E) - ecoCodeSum(E));    // Bosse, Aufgaben, Wetten
+  const otherOut = E => Math.max(0, E.spent - ecoItemsCost(E));                 // Schilde, Wetten
+  m.earned = ecoAchSum(m) + ecoCodeSum(m) + Math.max(otherIn(a), otherIn(b));
+  m.spent = ecoItemsCost(m) + Math.max(otherOut(a), otherOut(b));
+  m.bal = Math.max(0, m.earned - m.spent);
+  return m;
+}
+// base = Stand beim letzten Abgleich: Nur eine Seite geändert, dann gilt die neue. Beide geändert, dann Plektren und
+// Abzeichen zusammenführen; alles andere (auch Speicherplätze und Einstellungen) von diesem Gerät.
+function cloudMergeSave(local, remote, base){
+  const out = {};
+  new Set([...Object.keys(local), ...Object.keys(remote)]).forEach(k => {
+    if(!/^(chronohit|jahrgang)_/.test(k) || k.startsWith(CLOUD_KEY)) return;
+    const a = local[k], b = remote[k], o = base ? base[k] : undefined;
+    let v;
+    if(a === b) v = a;
+    else if(base && a === o) v = b;
+    else if(base && b === o) v = a;
+    else if(a === undefined) v = b;
+    else if(b === undefined) v = a;
+    else {
+      const pa = cloudParse(a), pb = cloudParse(b);
+      v = (pa && pb && k === "chronohit_eco") ? JSON.stringify(cloudMergeEco(pa, pb)) : (pa && pb && k === "chronohit_ach_v1") ? JSON.stringify(cloudMergeVal(pa, pb)) : a;
+    }
+    if(v !== undefined) out[k] = v;
+  });
+  return out;
+}
+const cloudSame = (a, b) => Object.keys({ ...a, ...b }).every(k => a[k] === b[k]);
+function cloudBase(){ try{ return JSON.parse(localStorage.getItem(CLOUD_KEY + "_base") || "null"); }catch(e){ return null; } }
+function cloudWrite(merged){
+  const own = cloudParse(localStorage.getItem("chronohit_prefs")) || {};
+  Object.keys(cloudCollect()).forEach(k => { if(!(k in merged)) localStorage.removeItem(k); });
+  Object.entries(merged).forEach(([k, v]) => { if(k === "chronohit_prefs"){ const p = cloudParse(v) || {}; ["turnUser","turnPass","turnCred"].forEach(f => { if(own[f] !== undefined) p[f] = own[f]; }); v = JSON.stringify(p); } localStorage.setItem(k, v); });
+}
+async function cloudSync(manual){
+  const key = cloudCfg().syncKey; if(!key || cloudBusy) return;
+  cloudBusy = true;
+  try{
+    const remote = await cloudRpc("chronohit_pull", { k:key });
+    const local = cloudCollect(), merged = remote ? cloudMergeSave(local, remote, cloudBase()) : local;
+    if(!remote || !cloudSame(merged, remote)) await cloudRpc("chronohit_push", { k:key, d:merged });
+    // Übernommen wird nur im Menü oder in den Einstellungen, nie mitten im Spiel
+    const apply = !cloudSame(merged, local) && !document.hidden && (manual || state.screen === "menu" || state.screen === "loading");
+    localStorage.setItem(CLOUD_KEY + "_base", JSON.stringify(apply ? merged : local));
+    cloudStatus = "Zuletzt synchronisiert: " + new Date().toLocaleTimeString("de-DE");
+    if(apply){ cloudWrite(merged); Storage.prototype.setItem = function(){}; location.reload(); return; }
+    if(manual) render();
+  }catch(e){ cloudStatus = "Synchronisation fehlgeschlagen."; if(manual) showInfoDialog("Cloud-Synchronisation", esc(e.message || String(e))); }
+  cloudBusy = false;
+}
+function cloudNewKey(){
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint8Array(16));
+  cloudDraftKey = Array.from(r, (x, i) => (i && i % 4 === 0 ? "-" : "") + abc[x % abc.length]).join(""); render();
+}
+function cloudConnect(){
+  const k = cloudDraftKey.trim();
+  if(k.length < 12){ showInfoDialog("Cloud-Synchronisation", "Der Sync-Schlüssel braucht mindestens 12 Zeichen."); return; }
+  try{ localStorage.removeItem(CLOUD_KEY + "_base"); }catch(e){}
+  cloudStore({ syncKey:k }); cloudDraftKey = ""; cloudSync(true);
+}
+function cloudDisconnect(){ cloudStore({ syncKey:"" }); try{ localStorage.removeItem(CLOUD_KEY + "_base"); }catch(e){} cloudStatus = ""; render(); }
 function cloudHtml(){
-  const c = cloudCfg(), s = c.session;
-  const inp = (ph, val, on, type) => `<input class="pl-search" type="${type || "text"}" placeholder="${ph}" value="${esc(val || "")}" oninput="${on}" style="display:block;width:100%;max-width:360px;margin-bottom:6px;">`;
-  return `<div class="menu-card" style="margin-top:12px;"><h3>Cloud-Synchronisation</h3><p style="color:var(--muted);margin-bottom:8px;">Experimentell. Lädt deinen Spielstand in dein eigenes Supabase-Projekt hoch oder von dort herunter. Nichts passiert automatisch.</p>
-    ${s ? `<p>Angemeldet als <b translate="no">${esc(s.email)}</b></p><button class="btn-primary" onclick="cloudUpload()">Hochladen</button> <button class="btn-ghost" onclick="cloudDownload()">Herunterladen</button> <button class="btn-ghost" onclick="cloudLogout()">Abmelden</button>`
-    : inp("Projekt-URL (https://….supabase.co)", c.url, "cloudStore({url:this.value.trim()})") + inp("Öffentlicher Schlüssel (anon / publishable)", c.key, "cloudStore({key:this.value.trim()})") + inp("E-Mail", cloudDraft.email, "cloudDraft.email=this.value", "email") + inp("Passwort", cloudDraft.pass, "cloudDraft.pass=this.value", "password") + `<button class="btn-primary" onclick="cloudAuth(false)">Anmelden</button> <button class="btn-ghost" onclick="cloudAuth(true)">Konto anlegen</button>`}
+  const k = cloudCfg().syncKey;
+  return `<div class="menu-card" style="margin-top:12px;"><h3>Cloud-Synchronisation</h3><p style="color:var(--muted);margin-bottom:8px;">Experimentell. Alle Geräte mit demselben Sync-Schlüssel teilen sich einen Spielstand. Wer den Schlüssel kennt, kann ihn lesen und ändern.</p>
+    ${k ? `<p>Dein Sync-Schlüssel: <b translate="no" style="user-select:all;word-break:break-all;">${esc(k)}</b></p><p style="color:var(--muted);">${esc(cloudStatus)}</p><button class="btn-primary" onclick="cloudSync(true)">Synchronisieren</button> <button class="btn-ghost" onclick="cloudDisconnect()">Trennen</button>`
+    : `<input class="pl-search" placeholder="Sync-Schlüssel (mindestens 12 Zeichen)" value="${esc(cloudDraftKey)}" oninput="cloudDraftKey=this.value" autocomplete="off" style="display:block;width:100%;max-width:360px;margin-bottom:6px;"><button class="btn-primary" onclick="cloudConnect()">Verbinden</button> <button class="btn-ghost" onclick="cloudNewKey()">Neuen Schlüssel erzeugen</button>`}
   </div>`;
 }
+// automatisch: beim Start, beim Zurückkehren, beim Verlassen und jede Minute
+window.addEventListener("load", () => setTimeout(() => cloudSync(false), 2000));
+document.addEventListener("visibilitychange", () => cloudSync(false));
+setInterval(() => { if(!document.hidden) cloudSync(false); }, 60000);
 function renderDiagCard(){ return `<div class="menu-card"><h3>Verbindungsdiagnose</h3><p style="margin:6px 0 10px;">Prüft, ob Online-Spiele, Sprachchat, Kopieren und Wiedergabe bei dir funktionieren. Es werden keine IP-Adressen angezeigt oder gespeichert.</p><div id="diag-box">${diagHtml()}</div>${testToneHtml()}</div>`; }
 /* ============ SPRACHCHAT (experimentell) ============ */
 const VC = { stream:null, on:false, muted:false, calls:{}, audio:{}, ids:[] };
@@ -6561,8 +6617,12 @@ function codeRedeem(){
   if(def.ach){ try{ const A = achLoad(); achUnlock(A, def.ach); achSave(A); }catch(e){} }
   render(); codeDetailOpen(raw);
 }
+function codeDefOf(raw){
+  const m = /^(MERRYXMAS|HAPPYHALLOWEEN|HAPPYEASTER)\d{4}$/.exec(raw);
+  return CODES[raw] || (/^HAPPYNEWYEAR\d{4}$/.test(raw) ? { picks:365, ach:"newyear" } : null) || (m && { picks:{ MERRYXMAS:240, HAPPYHALLOWEEN:310, HAPPYEASTER:500 }[m[1]], ach:{ MERRYXMAS:"xmas26", HAPPYHALLOWEEN:"halloween", HAPPYEASTER:"easter" }[m[1]] });
+}
 function codeRewardText(raw){
-  const m = /^(MERRYXMAS|HAPPYHALLOWEEN|HAPPYEASTER)\d{4}$/.exec(raw), def = CODES[raw] || (/^HAPPYNEWYEAR\d{4}$/.test(raw) ? { picks:365, ach:"newyear" } : null) || (m && { picks:{ MERRYXMAS:240, HAPPYHALLOWEEN:310, HAPPYEASTER:500 }[m[1]], ach:{ MERRYXMAS:"xmas26", HAPPYHALLOWEEN:"halloween", HAPPYEASTER:"easter" }[m[1]] });
+  const def = codeDefOf(raw);
   if(!def) return "–";
   const fix = h => h.replace(/onclick="(rwSelect|vdSelect)\(([^"]*)\)"/g, `onclick="$1($2);codeDetailOpen('${raw}')"`), out = [];
   if(def.picks) out.push(`<div style="margin:6px 0;">${ECO.icon} <b>${def.picks}</b> <span>${esc(ECO.name)}</span></div>`);
@@ -13234,7 +13294,7 @@ function i18nApply(){
     document.documentElement.lang = "de"; if(I18N.title != null) document.title = I18N.title;
   }
 }
-Object.entries({"Guten Rutsch": ["Happy New Year", "Bonne année", "Feliz Año Nuevo", "Buon anno"], "Den Silvester-Code einlösen.": ["Redeem the New Year code.", "Utiliser le code du Nouvel An.", "Canjea el código de Año Nuevo.", "Riscatta il codice di Capodanno."], "Silvester-Platte": ["New Year record", "Disque du Nouvel An", "Disco de Año Nuevo", "Disco di Capodanno"], "Silvester-Konfetti": ["New Year confetti", "Confettis du Nouvel An", "Confeti de Año Nuevo", "Coriandoli di Capodanno"], "Feuerwerk": ["Fireworks", "Feu d’artifice", "Fuegos artificiales", "Fuochi d’artificio"], "Cloud-Synchronisation": ["Cloud sync", "Synchronisation cloud", "Sincronización en la nube", "Sincronizzazione cloud"], "Anmelden": ["Sign in", "Se connecter", "Iniciar sesión", "Accedi"], "Konto anlegen": ["Create account", "Créer un compte", "Crear cuenta", "Crea account"], "Hochladen": ["Upload", "Envoyer", "Subir", "Carica"], "Herunterladen": ["Download", "Télécharger", "Descargar", "Scarica"], "Abmelden": ["Sign out", "Se déconnecter", "Cerrar sesión", "Esci"]}).forEach(([k, v]) => [I18N_EN, I18N_FR, I18N_ES, I18N_IT].forEach((m, i) => { if(!m[k]) m[k] = v[i]; }));
+Object.entries({"Guten Rutsch": ["Happy New Year", "Bonne année", "Feliz Año Nuevo", "Buon anno"], "Den Silvester-Code einlösen.": ["Redeem the New Year code.", "Utiliser le code du Nouvel An.", "Canjea el código de Año Nuevo.", "Riscatta il codice di Capodanno."], "Silvester-Platte": ["New Year record", "Disque du Nouvel An", "Disco de Año Nuevo", "Disco di Capodanno"], "Silvester-Konfetti": ["New Year confetti", "Confettis du Nouvel An", "Confeti de Año Nuevo", "Coriandoli di Capodanno"], "Feuerwerk": ["Fireworks", "Feu d’artifice", "Fuegos artificiales", "Fuochi d’artificio"], "Cloud-Synchronisation": ["Cloud sync", "Synchronisation cloud", "Sincronización en la nube", "Sincronizzazione cloud"], "Anmelden": ["Sign in", "Se connecter", "Iniciar sesión", "Accedi"], "Konto anlegen": ["Create account", "Créer un compte", "Crear cuenta", "Crea account"], "Synchronisieren": ["Sync", "Synchroniser", "Sincronizar", "Sincronizza"], "Hochladen": ["Upload", "Envoyer", "Subir", "Carica"], "Herunterladen": ["Download", "Télécharger", "Descargar", "Scarica"], "Abmelden": ["Sign out", "Se déconnecter", "Cerrar sesión", "Esci"]}).forEach(([k, v]) => [I18N_EN, I18N_FR, I18N_ES, I18N_IT].forEach((m, i) => { if(!m[k]) m[k] = v[i]; }));
 function i18nSetLang(l){ prefs.uiLang = (l === "en" || l === "fr" || l === "es" || l === "it") ? l : "de"; savePrefs(); i18nApply(); try{ render(); }catch(e){} try{ todoSyncLang(); }catch(e){} }
 const LANG_FLAGS = {"de": "<rect width=\"30\" height=\"7\" fill=\"#000\"/><rect y=\"7\" width=\"30\" height=\"6.5\" fill=\"#d00\"/><rect y=\"13.5\" width=\"30\" height=\"6.5\" fill=\"#ffce00\"/>", "en": "<rect width=\"30\" height=\"20\" fill=\"#012169\"/><path d=\"M0 0L30 20M30 0L0 20\" stroke=\"#fff\" stroke-width=\"4\"/><path d=\"M0 0L30 20M30 0L0 20\" stroke=\"#c8102e\" stroke-width=\"1.6\"/><path d=\"M15 0V20M0 10H30\" stroke=\"#fff\" stroke-width=\"6\"/><path d=\"M15 0V20M0 10H30\" stroke=\"#c8102e\" stroke-width=\"3.4\"/>", "fr": "<rect width=\"10\" height=\"20\" fill=\"#0055a4\"/><rect x=\"10\" width=\"10\" height=\"20\" fill=\"#fff\"/><rect x=\"20\" width=\"10\" height=\"20\" fill=\"#ef4135\"/>", "es": "<rect width=\"30\" height=\"20\" fill=\"#aa151b\"/><rect y=\"5\" width=\"30\" height=\"10\" fill=\"#f1bf00\"/>", "it": "<rect width=\"10\" height=\"20\" fill=\"#009246\"/><rect x=\"10\" width=\"10\" height=\"20\" fill=\"#fff\"/><rect x=\"20\" width=\"10\" height=\"20\" fill=\"#ce2b37\"/>"};
 function langFlagHtml(k){ return `<svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false">${LANG_FLAGS[k] || ""}</svg>`; }
