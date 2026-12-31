@@ -5382,20 +5382,22 @@ function cloudMergeSave(local, remote, base){
     if(!/^(chronohit|jahrgang)_/.test(k) || k.startsWith(CLOUD_KEY)) return;
     const a = local[k], b = remote[k], o = base ? base[k] : undefined;
     let v;
-    if(a === b) v = a;
-    else if(base && a === o) v = b;
-    else if(base && b === o) v = a;
+    if(a === b || (a !== undefined && b !== undefined && cloudNorm(a) === cloudNorm(b))) v = a;
+    else if(base && o !== undefined && cloudNorm(a) === cloudNorm(o)) v = b;
+    else if(base && o !== undefined && cloudNorm(b) === cloudNorm(o)) v = a;
     else if(a === undefined) v = b;
     else if(b === undefined) v = a;
     else {
       const pa = cloudParse(a), pb = cloudParse(b);
-      v = (pa && pb && k === "chronohit_eco") ? JSON.stringify(cloudMergeEco(pa, pb)) : (pa && pb && k === "chronohit_ach_v1") ? JSON.stringify(cloudMergeVal(pa, pb)) : a;
+      v = (pa && pb && k === "chronohit_eco") ? JSON.stringify(cloudMergeEco(pa, pb)) : (pa && pb && k === "chronohit_ach_v1") ? JSON.stringify(cloudMergeVal(pa, pb)) : (base ? a : b);
     }
     if(v !== undefined) out[k] = v;
   });
   return out;
 }
-const cloudSame = (a, b) => Object.keys({ ...a, ...b }).every(k => a[k] === b[k]);
+const cloudSort = o => Array.isArray(o) ? o.map(cloudSort) : o && typeof o === "object" ? Object.keys(o).sort().reduce((r, k) => (r[k] = cloudSort(o[k]), r), {}) : o;
+const cloudNorm = v => { const p = cloudParse(v); return p === undefined ? v : JSON.stringify(cloudSort(p)); };
+const cloudSame = (a, b) => Object.keys({ ...a, ...b }).every(k => a[k] === b[k] || cloudNorm(a[k]) === cloudNorm(b[k]));
 function cloudBase(){ try{ return JSON.parse(localStorage.getItem(CLOUD_KEY + "_base") || "null"); }catch(e){ return null; } }
 function cloudWrite(merged){
   const own = cloudParse(localStorage.getItem("chronohit_prefs")) || {};
@@ -5410,11 +5412,11 @@ async function cloudSync(manual){
     const local = cloudCollect(), merged = remote ? cloudMergeSave(local, remote, cloudBase()) : local;
     if(!remote || !cloudSame(merged, remote)) await cloudRpc("chronohit_push", { k:key, d:merged });
     // Übernommen wird nur im Menü oder in den Einstellungen, nie mitten im Spiel
-    const apply = !cloudSame(merged, local) && !document.hidden && (manual || state.screen === "menu" || state.screen === "loading");
+    const apply = !cloudSame(merged, local) && !document.hidden && (manual || state.screen === "menu" || state.screen === "settings");
     localStorage.setItem(CLOUD_KEY + "_base", JSON.stringify(apply ? merged : local));
     cloudStatus = "Zuletzt synchronisiert: " + new Date().toLocaleTimeString("de-DE");
-    if(apply){ cloudWrite(merged); Storage.prototype.setItem = function(){}; location.reload(); return; }
-    if(manual) render();
+    if(apply){ cloudWrite(merged); loadPrefs(); loadStats(); loadTheme(); applyPrefs(); i18nApply(); }
+    if(apply || manual) render();
   }catch(e){ cloudStatus = "Synchronisation fehlgeschlagen."; if(manual) showInfoDialog("Cloud-Synchronisation", esc(e.message || String(e))); }
   cloudBusy = false;
 }
@@ -5436,10 +5438,10 @@ function cloudHtml(){
     : `<input class="pl-search" placeholder="Sync-Schlüssel (mindestens 12 Zeichen)" value="${esc(cloudDraftKey)}" oninput="cloudDraftKey=this.value" autocomplete="off" style="display:block;width:100%;max-width:360px;margin-bottom:6px;"><button class="btn-primary" onclick="cloudConnect()">Verbinden</button> <button class="btn-ghost" onclick="cloudNewKey()">Neuen Schlüssel erzeugen</button>`}
   </div>`;
 }
-// automatisch: beim Start, beim Zurückkehren, beim Verlassen und jede Minute
+// automatisch: beim Start, beim Zurückkehren, beim Verlassen und im Menü alle zwei Minuten
 window.addEventListener("load", () => setTimeout(() => cloudSync(false), 2000));
 document.addEventListener("visibilitychange", () => cloudSync(false));
-setInterval(() => { if(!document.hidden) cloudSync(false); }, 60000);
+setInterval(() => { if(!document.hidden && (state.screen === "menu" || state.screen === "settings")) cloudSync(false); }, 120000);
 function renderDiagCard(){ return `<div class="menu-card"><h3>Verbindungsdiagnose</h3><p style="margin:6px 0 10px;">Prüft, ob Online-Spiele, Sprachchat, Kopieren und Wiedergabe bei dir funktionieren. Es werden keine IP-Adressen angezeigt oder gespeichert.</p><div id="diag-box">${diagHtml()}</div>${testToneHtml()}</div>`; }
 /* ============ SPRACHCHAT (experimentell) ============ */
 const VC = { stream:null, on:false, muted:false, calls:{}, audio:{}, ids:[] };
